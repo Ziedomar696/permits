@@ -20,7 +20,8 @@ var SCHEMA = {
     'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates'],
   Acks: ['docId', 'username', 'name', 'at'],
   Snaps: ['id', 'docId', 'day', 'kind', 'fileId', 'at', 'by', 'byName'],
-  Moves: ['id', 'docId', 'day', 'gateType', 'gate', 'kind', 'at', 'by', 'byName']
+  Moves: ['id', 'docId', 'day', 'gateType', 'gate', 'kind', 'at', 'by', 'byName'],
+  Units: ['code', 'sector']   // كشف الوحدات الرسمي (MSA Units - By Parcel): كل وحدة وقطاعها
 };
 
 // البوابات (من شيت MSA_Gates): الرئيسية + بوابات كل قطاع حسب رقمه
@@ -448,6 +449,8 @@ function scanFile(token, b64, mime, name, pageImg) {
     ? 'القراءة التلقائية وقفت: ' + o.error + ' — كمّل البيانات يدوي.'
     : 'مفيش كلام اتقرا من الملف. كمّل البيانات يدوي.';
   res.fields = parseDoc_(res.text, name, config_().sectors);
+  var us = res.fields.unit ? unitSectors_(res.fields.unit) : [];   // الوحدة معروفة في الكشف ← قطاعها هو اللي يتختار
+  if (us.length === 1) res.fields.sector = us[0];
   return res;
 }
 
@@ -766,6 +769,113 @@ function saveSector(token, d) {
     var allowed = MAIN_GATES.concat(SECTOR_GATES[s.id] || []);
     s.gates = (Array.isArray(d.gates) ? d.gates : []).filter(function (g) { return allowed.indexOf(g) >= 0; }).join(', ');
     if (s._row) update_('Sectors', s._row, s); else append_('Sectors', s);
+    _secGates = null;
+    return config_();
+  });
+}
+
+// ===== كشف الوحدات: كل وحدة تابعة لأنهي قطاع (لتصحيح القطاعات وللاختيار التلقائي) =====
+function unitKey_(s) { return String(s || '').toUpperCase().replace(/[\s_]+/g, ''); }
+/** المفاتيح اللي ممكن الوحدة تتكتب بيها: الكود كامل، أو آخر ٢/٣/٤ أجزاء منه (زي 13CM-G-4). */
+function unitKeysOf_(code) {
+  var body = String(code || '').replace(/^Marassi\s+/i, '').trim(), parts = body.replace(/\s+/g, '-').split('-').filter(String), out = [unitKey_(body)];
+  [2, 3, 4].forEach(function (n) { if (parts.length >= n) out.push(unitKey_(parts.slice(-n).join('-'))); });
+  return out;
+}
+var _unitIdx = null;
+function unitIndex_() {
+  if (_unitIdx) return _unitIdx;
+  var idx = {};
+  rows_('Units').forEach(function (u) {
+    unitKeysOf_(u.code).forEach(function (k) { var a = idx[k] = idx[k] || []; if (a.indexOf(u.sector) < 0) a.push(u.sector); });
+  });
+  return (_unitIdx = idx);
+}
+/** القطاعات اللي الوحدة دي ممكن تكون فيها حسب الكشف. الأرقام لوحدها (زي 436) مش بتتعرف، لأنها بتتكرر في قطاعات كتير. */
+function unitSectors_(unit) {
+  var u = String(unit || '').split('·').pop();
+  var k = unitKey_(u);
+  if (!k || k.indexOf('-') < 0 || !/[A-Z]/.test(k)) return [];
+  return unitIndex_()[k] || [];
+}
+
+/** المدير بيرفع كشف الوحدات: rows = [[code, sectorId], ...]. first = أول دفعة (بتمسح الكشف القديم). */
+function saveUnits(token, rows, first) {
+  need_(session_(token), ['admin']);
+  var ids = {}; rows_('Sectors').forEach(function (s) { ids[s.id] = 1; });
+  rows = (Array.isArray(rows) ? rows : []).map(function (r) { return [clean_(r && r[0], 120), String(r && r[1] || '')]; })
+    .filter(function (r) { return r[0] && ids[r[1]]; });
+  return withLock_(function () {
+    var sh = sheet_('Units');
+    if (first && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
+    if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, 2).setValues(rows.map(function (r) { return [out_(r[0]), out_(r[1])]; }));
+    return { saved: rows.length, total: sh.getLastRow() - 1 };
+  });
+}
+function unitsInfo(token) {
+  need_(session_(token), ['admin']);
+  var count = {}; rows_('Units').forEach(function (u) { count[u.sector] = (count[u.sector] || 0) + 1; });
+  return { total: Object.keys(count).reduce(function (n, k) { return n + count[k]; }, 0), bySector: count };
+}
+/** للفورم: الوحدة دي تبع أنهي قطاع؟ */
+function unitSector(token, unit) {
+  var user = session_(token);
+  need_(user, ['admin', 'entry']);
+  return unitSectors_(unit);
+}
+/** المستندات اللي قطاعها مش زي قطاع وحدتها في الكشف (والوحدة معروفة لقطاع واحد بس). */
+function scanSectorFix(token) {
+  need_(session_(token), ['admin']);
+  var out = [];
+  rows_('Docs').forEach(function (d) {
+    if (d.status === 'cancelled' || !d.unit) return;
+    var c = unitSectors_(d.unit);
+    if (c.length === 1 && c[0] !== String(d.sector)) out.push({ id: d.id, type: d.type, unit: d.unit, party: d.party, from: d.from, to: d.to, sector: d.sector, toSector: c[0] });
+  });
+  return out;
+}
+function applySectorFix(token, ids) {
+  need_(session_(token), ['admin']);
+  var want = {}; (ids || []).forEach(function (i) { want[i] = 1; });
+  return withLock_(function () {
+    var n = 0;
+    rows_('Docs').forEach(function (d) {
+      if (!want[d.id]) return;
+      var c = unitSectors_(d.unit);
+      if (c.length !== 1 || c[0] === String(d.sector)) return;
+      d.sector = c[0]; d.unit = String(d.unit).split('·').pop().trim(); d.gates = '';   // بوابات القطاع الجديد بتتطبق لوحدها
+      update_('Docs', d._row, d); n++;
+    });
+    return { moved: n };
+  });
+}
+
+// ===== مسح حساب / قطاع (للمدير) =====
+function deleteUser(token, username) {
+  var me = session_(token);
+  need_(me, ['admin']);
+  username = clean_(username, 40).toLowerCase();
+  if (username === me.username) throw new Error('مينفعش تمسح حسابك وانت داخل بيه.');
+  return withLock_(function () {
+    var u = rows_('Users').filter(function (x) { return x.username === username; })[0];
+    if (!u) throw new Error('الحساب مش موجود.');
+    if (u.role === 'admin' && u.active === 'yes' && realAdmins_().filter(function (x) { return x.username !== username; }).length === 0) throw new Error('لازم يفضل مدير واحد على الأقل.');
+    sheet_('Users').deleteRow(u._row);
+    return true;
+  });
+}
+/** مسح قطاع: لو عليه مستندات أو حسابات بيترفض وبيقول العدد (انقلهم الأول أو سيبه). */
+function deleteSector(token, id) {
+  need_(session_(token), ['admin']);
+  id = String(id || '');
+  return withLock_(function () {
+    var s = rows_('Sectors').filter(function (x) { return x.id === id; })[0];
+    if (!s) throw new Error('القطاع مش موجود.');
+    var nDocs = rows_('Docs').filter(function (d) { return String(d.sector) === id; }).length;
+    var nUsers = rows_('Users').filter(function (u) { return String(u.sectors || '').split(',').map(function (x) { return x.trim(); }).indexOf(id) >= 0; }).map(function (u) { return u.name; });
+    if (nDocs || nUsers.length) throw new Error('القطاع ده عليه ' + (nDocs ? nDocs + ' تصريح/تفويض' : '') + (nDocs && nUsers.length ? ' و' : '') +
+      (nUsers.length ? 'حسابات: ' + nUsers.join('، ') : '') + '. انقلهم لقطاع تاني الأول، وبعدين امسحه.');
+    sheet_('Sectors').deleteRow(s._row);
     _secGates = null;
     return config_();
   });

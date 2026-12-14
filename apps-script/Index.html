@@ -236,6 +236,14 @@
         <div id="sectors"></div>
       </div>
       <div class="box">
+        <b>تصحيح قطاعات الوحدات</b>
+        <p class="muted">١) ارفع كشف الوحدات الرسمي (MSA Units - By Parcel) — البرنامج بيقرا شيت كل قطاع بوحداته ويحفظه. ٢) دوس «افحص» يطلعلك التصاريح والتفويضات اللي وحدتها متسجلة في قطاع غير قطاعها، وتختار تنقل إيه. وبعد كده أي وحدة تتكتب في الإضافة بيتختار قطاعها لوحده.</p>
+        <input type="file" id="unitsFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        <div class="status" id="unitsSt"></div>
+        <button class="btn sec" id="fixScan" style="margin-top:10px">🔍 افحص القطاعات</button>
+        <div id="fixRes" style="margin-top:10px"></div>
+      </div>
+      <div class="box">
         <b>استيراد داتا قديمة</b>
         <p class="muted">ارفع شيت Excel القديم زي ما هو: شيت التصاريح (WPT) أو شيت التفويضات (MSA Delegation). البرنامج بيقرا الأعمدة لوحده، ويوريك هيضيف إيه قبل ما يبدأ. اللي اتسجل قبل كده مش هيتكرر.</p>
         <input type="file" id="impFile" accept=".xlsx,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
@@ -266,6 +274,7 @@
         if (/SESSION_EXPIRED/.test(m)) { logout(true); return rej(new Error('انتهت الجلسة، ادخل تاني.')); }
         rej(new Error(m));
       });
+      if (typeof r[fn] !== 'function') return rej(new Error('البرنامج المنشور قديم ومفيهوش «' + fn + '». الصق Code.gs الجديد واعمل Deploy ← Manage deployments ← Edit ← New version، وبعدين اقفل الصفحة وافتحها تاني.'));
       r[fn].apply(r, args);
     });
   }
@@ -419,7 +428,7 @@
     ['list', 'add', 'reports', 'users', 'sectors'].forEach(function(x){ $('#v-' + x).classList.toggle('hide', x !== v); });
     $('#nav').querySelectorAll('button').forEach(function(b){ b.classList.toggle('on', b.dataset.v === v); });
     if (v === 'users') loadUsers();
-    if (v === 'sectors') renderSectors();
+    if (v === 'sectors') { renderSectors(); loadUnitsInfo(); }
     if (v === 'reports') loadReport();
     window.scrollTo(0, 0);
   }
@@ -992,9 +1001,16 @@
   function renderUsers(){
     $('#users').innerHTML = '<table><tr><th>الاسم</th><th>المستخدم</th><th>الصلاحية</th><th>القطاعات</th><th></th></tr>' + users.map(function(u, i){
       return '<tr style="' + (u.active ? '' : 'opacity:.5') + '"><td>' + esc(u.name) + '</td><td dir="ltr">' + esc(u.username) + '</td><td>' + esc(u.roleName) + '</td><td>' +
-        (u.gate ? '🚪 ' + esc(u.gate) + ' · ' : '') + (u.role === 'supervisor' || u.role === 'cctv' || u.role === 'sector_gate' ? u.sectors.map(secName).map(esc).join('، ') : 'الكل') + '</td><td><button class="btn ghost sm" data-u="' + i + '">تعديل</button></td></tr>';
+        (u.gate ? '🚪 ' + esc(u.gate) + ' · ' : '') + (u.role === 'supervisor' || u.role === 'cctv' || u.role === 'sector_gate' ? u.sectors.map(secName).map(esc).join('، ') : 'الكل') + '</td><td style="white-space:nowrap"><button class="btn ghost sm" data-u="' + i + '">تعديل</button> ' + (u.username === user.username ? '' : '<button class="btn red sm" data-ud="' + i + '">مسح</button>') + '</td></tr>';
     }).join('') + '</table>';
     $('#users').querySelectorAll('[data-u]').forEach(function(b){ b.onclick = function(){ userForm(users[b.dataset.u]); }; });
+    $('#users').querySelectorAll('[data-ud]').forEach(function(b){ b.onclick = function(){
+      var u = users[b.dataset.ud];
+      ask('مسح حساب «' + u.name + '» (' + u.username + ')؟ مش هيقدر يدخل تاني. اطّلاعاته القديمة بتفضل في التقارير. لو عايز توقفه مؤقتًا افتح «تعديل» وشيل «الحساب شغال».', { ok: 'مسح الحساب', danger: true }).then(function(r){
+        if (!r) return;
+        call('deleteUser', token, u.username).then(function(){ toast('اتمسح الحساب'); loadUsers(); }).catch(function(e){ toast(e.message, 4000); });
+      });
+    }; });
   }
   $('#newUser').onclick = function(){ userForm(null); };
   function userForm(u){
@@ -1036,9 +1052,16 @@
   // ===== القطاعات =====
   function renderSectors(){
     $('#sectors').innerHTML = '<table><tr><th>القطاع / المكان</th><th>النوع</th><th>بوابات العمالة</th><th>كلمات مفتاحية</th><th></th></tr>' + cfg.sectors.map(function(s, i){
-      return '<tr><td>' + esc(s.name) + '</td><td>' + esc(s.kind) + '</td><td>' + (s.gates ? esc(s.gates) : '<span class="muted">مش متحددة (كل البوابات)</span>') + '</td><td class="muted">' + esc(s.keywords) + '</td><td><button class="btn ghost sm" data-s="' + i + '">تعديل</button></td></tr>';
+      return '<tr><td>' + esc(s.name) + '</td><td>' + esc(s.kind) + '</td><td>' + (s.gates ? esc(s.gates) : '<span class="muted">مش متحددة (كل البوابات)</span>') + '</td><td class="muted">' + esc(s.keywords) + '</td><td style="white-space:nowrap"><button class="btn ghost sm" data-s="' + i + '">تعديل</button> <button class="btn red sm" data-sd="' + i + '">مسح</button></td></tr>';
     }).join('') + '</table>';
     $('#sectors').querySelectorAll('[data-s]').forEach(function(b){ b.onclick = function(){ sectorForm(cfg.sectors[b.dataset.s]); }; });
+    $('#sectors').querySelectorAll('[data-sd]').forEach(function(b){ b.onclick = function(){
+      var s = cfg.sectors[b.dataset.sd];
+      ask('مسح «' + s.name + '» من القطاعات؟', { ok: 'مسح القطاع', danger: true }).then(function(r){
+        if (!r) return;
+        call('deleteSector', token, s.id).then(function(c){ cfg = c; today = c.today; buildSelects(); renderSectors(); toast('اتمسح القطاع'); }).catch(function(e){ toast(e.message, 6000); });
+      });
+    }; });
   }
   $('#newSector').onclick = function(){ sectorForm(null); };
   // ===== استيراد شيتات Excel القديمة (تصاريح WPT والتفويضات) =====
@@ -1229,6 +1252,80 @@
       }).catch(function(e){ $('#impFile').disabled = false; st.className = 'status warn'; st.textContent = '⚠️ وقف عند ' + i + ': ' + e.message + ' — ارفع الملف تاني يكمّل من غير تكرار.'; });
     })();
   };
+  // ===== كشف الوحدات وتصحيح القطاعات =====
+  var UNIT_TAB = { 'marina front & marina views': '20', 'marina front & views': '20', 'marina 2 & marina west': '19', 'greek & riva lagoons': '6', 'lea & faya': '7', 'faya & lea': '7',
+    'skaia & altea': '8', 'riva & salerno': '10', 'safi sands': '16', 'marina residences': '18', 'marassi bay': '15', 'victoria': '13' };
+  function tabSector(name){
+    var k = String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (UNIT_TAB[k]) return UNIT_TAB[k];
+    var s = cfg.sectors.filter(function(x){ return String(x.name).toLowerCase().trim() === k; })[0];
+    return s ? String(s.id) : '';
+  }
+  function loadUnitsInfo(){
+    call('unitsInfo', token).then(function(r){
+      if (!$('#unitsSt').dataset.busy) $('#unitsSt').innerHTML = r.total ? '✓ الكشف المحفوظ فيه <b>' + r.total + '</b> وحدة في <b>' + Object.keys(r.bySector).length + '</b> قطاع. ارفع الملف تاني لو اتحدّث.' : '<span style="color:var(--warn)">لسه مفيش كشف وحدات. ارفعه الأول.</span>';
+    }).catch(function(){});
+  }
+  $('#unitsFile').onchange = function(){
+    var f = this.files[0], inp = this, st = $('#unitsSt'); if (!f) return;
+    st.dataset.busy = '1'; st.className = 'status'; st.textContent = '⏳ بيقرا الكشف...';
+    f.arrayBuffer().then(readXlsx).then(function(sheets){
+      var rows = [], used = [], skipped = [];
+      sheets.forEach(function(sh){
+        var sid = tabSector(sh.name);
+        if (!sid) { if (!/summary|sheet|marassi/i.test(sh.name)) skipped.push(sh.name); return; }
+        var n = 0;
+        sh.rows.forEach(function(r){ (r || []).forEach(function(v){ if (typeof v === 'string' && /^Marassi\s/i.test(v.trim())) { rows.push([v.trim(), sid]); n++; } }); });
+        if (n) used.push(secName(sid) + ' (' + n + ')');
+      });
+      if (!rows.length) throw new Error('ملقتش وحدات في الملف. لازم يبقى فيه شيت لكل قطاع باسمه والوحدات مكتوبة «Marassi …».');
+      var i = 0, CH = 2500;
+      st.textContent = '⏳ بيحفظ ' + rows.length + ' وحدة...';
+      return (function next(){
+        if (i >= rows.length) return null;
+        var part = rows.slice(i, i + CH), first = i === 0; i += CH;
+        return call('saveUnits', token, part, first).then(next);
+      })().then(function(){
+        st.innerHTML = '✓ اتحفظ <b>' + rows.length + '</b> وحدة: ' + esc(used.join('، ')) + (skipped.length ? '<br><span class="muted">شيتات اتجاهلت (مش قطاع معروف): ' + esc(skipped.join('، ')) + '</span>' : '');
+      });
+    }).catch(function(e){ st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; })
+      .then(function(){ inp.value = ''; delete st.dataset.busy; });
+  };
+  var FIX = [];
+  $('#fixScan').onclick = function(){
+    var b = this; b.disabled = true; $('#fixRes').innerHTML = '<p class="muted">بيفحص...</p>';
+    call('scanSectorFix', token).then(function(list){
+      FIX = list;
+      if (!list.length) { $('#fixRes').innerHTML = '<p class="status ok">✓ كل الوحدات المعروفة في الكشف متسجلة في قطاعها الصح.</p>'; return; }
+      var g = {}, order = [];
+      list.forEach(function(d){ var k = d.sector + '>' + d.toSector; if (!g[k]) { g[k] = []; order.push(k); } g[k].push(d); });
+      order.sort(function(a, b){ return g[b].length - g[a].length; });
+      $('#fixRes').innerHTML = '<p>لقيت <b>' + list.length + '</b> مستند وحدته متسجلة في قطاع غير قطاعها. اختار اللي يتنقل:</p>' + order.map(function(k){
+        var it = g[k], a = k.split('>');
+        return '<details style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0"><summary style="cursor:pointer"><label style="display:inline-flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-fix="' + esc(k) + '" checked style="width:auto;margin:0"> من <b>' + esc(secName(a[0])) + '</b> ← لـ <b>' + esc(secName(a[1])) + '</b> (' + it.length + ')</label></summary>' +
+          '<table style="margin-top:6px"><tr><th>النوع</th><th>الوحدة</th><th>الاسم</th><th>من</th><th>إلى</th></tr>' + it.map(function(d){ return '<tr><td>' + esc(cfg.types[d.type]) + '</td><td dir="ltr">' + esc(d.unit) + '</td><td>' + esc(d.party) + '</td><td>' + fmtD(d.from) + '</td><td>' + fmtD(d.to) + '</td></tr>'; }).join('') + '</table></details>';
+      }).join('') + '<button class="btn" id="fixGo" style="margin-top:8px">نقل المختار لقطاعه الصح</button><div class="status" id="fixSt"></div>';
+      $('#fixGo').onclick = function(){
+        var keys = Array.prototype.map.call(document.querySelectorAll('[data-fix]:checked'), function(i){ return i.dataset.fix; });
+        var ids = FIX.filter(function(d){ return keys.indexOf(d.sector + '>' + d.toSector) >= 0; }).map(function(d){ return d.id; });
+        if (!ids.length) return toast('اختار حاجة الأول.');
+        var gb = this; gb.disabled = true; $('#fixSt').textContent = '⏳ بينقل ' + ids.length + '...';
+        call('applySectorFix', token, ids).then(function(r){ $('#fixSt').className = 'status ok'; $('#fixSt').textContent = '✓ اتنقل ' + r.moved + ' مستند لقطاعه الصح، ووصل لمشرفينه.'; refresh(); })
+          .catch(function(e){ gb.disabled = false; $('#fixSt').className = 'status warn'; $('#fixSt').textContent = '⚠️ ' + e.message; });
+      };
+    }).catch(function(e){ $('#fixRes').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }).then(function(){ b.disabled = false; });
+  };
+  // في الإضافة: لما الوحدة تتكتب، القطاع بيتختار من الكشف
+  $('#f-unit').addEventListener('change', function(){
+    var u = this.value.trim(); if (!u) return;
+    call('unitSector', token, u).then(function(c){
+      if (c.length !== 1 || $('#f-unit').value.trim() !== u) return;
+      if ($('#f-sector').value !== c[0] && Array.prototype.some.call($('#f-sector').options, function(o){ return o.value === c[0]; })) {
+        var was = $('#f-sector').value; $('#f-sector').value = c[0]; drawGates();
+        toast('الوحدة ' + u + ' تبع ' + secName(c[0]) + (was ? ' — اتغيّر القطاع' : ' — اتختار القطاع'), 3500);
+      }
+    }).catch(function(){});
+  });
   function gateChecks(list, s){ var on = s.id ? secGates(s.id) : []; return list.map(function(g){ return '<label><input type="checkbox" value="' + esc(g) + '"' + (on.indexOf(g) >= 0 ? ' checked' : '') + '>' + esc(g) + '</label>'; }).join(''); }
   function sectorForm(s){
     s = s || { kind: 'سكني' };
