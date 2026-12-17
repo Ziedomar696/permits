@@ -1298,16 +1298,16 @@
       FIX = list;
       if (!list.length) { $('#fixRes').innerHTML = '<p class="status ok">✓ كل الوحدات المعروفة في الكشف متسجلة في قطاعها الصح.</p>'; return; }
       var g = {}, order = [];
-      list.forEach(function(d){ var k = d.sector + '>' + d.toSector; if (!g[k]) { g[k] = []; order.push(k); } g[k].push(d); });
-      order.sort(function(a, b){ return g[b].length - g[a].length; });
+      list.forEach(function(d){ var k = (d.weak ? 'w:' : '') + d.sector + '>' + d.toSector; if (!g[k]) { g[k] = []; order.push(k); } g[k].push(d); });
+      order.sort(function(a, b){ return (a.indexOf('w:') === 0) - (b.indexOf('w:') === 0) || g[b].length - g[a].length; });
       $('#fixRes').innerHTML = '<p>لقيت <b>' + list.length + '</b> مستند وحدته متسجلة في قطاع غير قطاعها. اختار اللي يتنقل:</p>' + order.map(function(k){
-        var it = g[k], a = k.split('>');
-        return '<details style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0"><summary style="cursor:pointer"><label style="display:inline-flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-fix="' + esc(k) + '" checked style="width:auto;margin:0"> من <b>' + esc(secName(a[0])) + '</b> ← لـ <b>' + esc(secName(a[1])) + '</b> (' + it.length + ')</label></summary>' +
+        var it = g[k], weak = k.indexOf('w:') === 0, a = k.replace(/^w:/, '').split('>');
+        return '<details style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0"><summary style="cursor:pointer"><label style="display:inline-flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-fix="' + esc(k) + '"' + (weak ? '' : ' checked') + ' style="width:auto;margin:0"> من <b>' + esc(secName(a[0])) + '</b> ← لـ <b>' + esc(secName(a[1])) + '</b> (' + it.length + ')</label>' + (weak ? ' <span class="muted">⚠ رقم فيلا بس: الرقم ده مش موجود في ' + esc(secName(a[0])) + ' في الكشف، وموجود في ' + esc(secName(a[1])) + ' بس. راجعها قبل ما تعلّم عليها.</span>' : '') + '</summary>' +
           '<table style="margin-top:6px"><tr><th>النوع</th><th>الوحدة</th><th>الاسم</th><th>من</th><th>إلى</th></tr>' + it.map(function(d){ return '<tr><td>' + esc(cfg.types[d.type]) + '</td><td dir="ltr">' + esc(d.unit) + '</td><td>' + esc(d.party) + '</td><td>' + fmtD(d.from) + '</td><td>' + fmtD(d.to) + '</td></tr>'; }).join('') + '</table></details>';
       }).join('') + '<button class="btn" id="fixGo" style="margin-top:8px">نقل المختار لقطاعه الصح</button><div class="status" id="fixSt"></div>';
       $('#fixGo').onclick = function(){
         var keys = Array.prototype.map.call(document.querySelectorAll('[data-fix]:checked'), function(i){ return i.dataset.fix; });
-        var ids = FIX.filter(function(d){ return keys.indexOf(d.sector + '>' + d.toSector) >= 0; }).map(function(d){ return d.id; });
+        var ids = FIX.filter(function(d){ return keys.indexOf((d.weak ? 'w:' : '') + d.sector + '>' + d.toSector) >= 0; }).map(function(d){ return d.id; });
         if (!ids.length) return toast('اختار حاجة الأول.');
         var gb = this; gb.disabled = true; $('#fixSt').textContent = '⏳ بينقل ' + ids.length + '...';
         call('applySectorFix', token, ids).then(function(r){ $('#fixSt').className = 'status ok'; $('#fixSt').textContent = '✓ اتنقل ' + r.moved + ' مستند لقطاعه الصح، ووصل لمشرفينه.'; refresh(); })

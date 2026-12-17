@@ -154,8 +154,9 @@ function ss_() {
   var ss = SpreadsheetApp.getActive();
   if (ss) return ss;
   var p = PropertiesService.getScriptProperties(), id = p.getProperty('SS_ID');
-  if (id) { try { return SpreadsheetApp.openById(id); } catch (e) {} }
-  // السكربت مش مربوط بشيت: يعمل شيت جديد لوحده ويفتكره
+  // لو فيه شيت محفوظ وجوجل ما فتحهوش لحظة: نرمي خطأ ونحاول تاني، ومش نعمل شيت جديد فاضي مكانه أبدًا
+  if (id) return SpreadsheetApp.openById(id);
+  // أول مرة خالص: السكربت مش مربوط بشيت، يعمل شيت جديد لوحده ويفتكره
   ss = SpreadsheetApp.create('تصاريح وتفويضات مراسي - البيانات');
   p.setProperty('SS_ID', ss.getId());
   return ss;
@@ -782,21 +783,41 @@ function unitKeysOf_(code) {
   [2, 3, 4].forEach(function (n) { if (parts.length >= n) out.push(unitKey_(parts.slice(-n).join('-'))); });
   return out;
 }
-var _unitIdx = null;
+var _unitIdx = null, _villaIdx = null;
 function unitIndex_() {
   if (_unitIdx) return _unitIdx;
-  var idx = {};
+  var idx = {}, vil = {};
   rows_('Units').forEach(function (u) {
     unitKeysOf_(u.code).forEach(function (k) { var a = idx[k] = idx[k] || []; if (a.indexOf(u.sector) < 0) a.push(u.sector); });
+    // الفيلات والتاون هاوس (زي Verona P1 TH-TH-35): الرقم لوحده ← القطاعات اللي فيها الرقم ده
+    var m = unitKey_(u.code).match(/-([A-Z]+)-0*(\d+)$/);
+    if (m) { var b = vil[m[2]] = vil[m[2]] || []; if (b.indexOf(u.sector) < 0) b.push(u.sector); }
   });
+  _villaIdx = vil;
   return (_unitIdx = idx);
 }
-/** القطاعات اللي الوحدة دي ممكن تكون فيها حسب الكشف. الأرقام لوحدها (زي 436) مش بتتعرف، لأنها بتتكرر في قطاعات كتير. */
+/** الشقق بتتكتب مختصرة كتير: H8-101 / 14F-G02 / 1GM-301 = عمارة-دور-شقة (H8-1-1 / 14F-G-2 / 1GM-3-1 في الكشف). */
+function compactKey_(k) {
+  var m = k.match(/^(.*-)([G\d])0*(\d+)$/);
+  if (!m || !/-(G\d{1,2}|\d{3})$/.test(k)) return '';   // G4 / G02 / 101
+  return m[1] + m[2] + '-' + m[3];
+}
+/** القطاعات اللي الوحدة دي ممكن تكون فيها حسب الكشف. الأرقام لوحدها (زي 436) مش بتتعرف هنا، لأنها بتتكرر في قطاعات كتير. */
 function unitSectors_(unit) {
   var u = String(unit || '').split('·').pop();
   var k = unitKey_(u);
   if (!k || k.indexOf('-') < 0 || !/[A-Z]/.test(k)) return [];
-  return unitIndex_()[k] || [];
+  var idx = unitIndex_(), c = idx[k];
+  if (!c) { var ck = compactKey_(k); if (ck) c = idx[ck]; }
+  return c || [];
+}
+/** وحدة رقم بس (فيلا/تاون هاوس): لو الرقم مش موجود في قطاعها الحالي، وموجود في قطاع واحد بس في الكشف ← ده الأغلب قطاعها. */
+function villaGuess_(unit, sector) {
+  var k = unitKey_(String(unit || '').split('·').pop());
+  if (!/^\d+$/.test(k)) return '';
+  unitIndex_();
+  var c = _villaIdx[String(Number(k))] || [];
+  return c.length === 1 && c[0] !== String(sector) ? c[0] : '';
 }
 
 /** المدير بيرفع كشف الوحدات: rows = [[code, sectorId], ...]. first = أول دفعة (بتمسح الكشف القديم). */
@@ -829,8 +850,9 @@ function scanSectorFix(token) {
   var out = [];
   rows_('Docs').forEach(function (d) {
     if (d.status === 'cancelled' || !d.unit) return;
-    var c = unitSectors_(d.unit);
+    var c = unitSectors_(d.unit), g;
     if (c.length === 1 && c[0] !== String(d.sector)) out.push({ id: d.id, type: d.type, unit: d.unit, party: d.party, from: d.from, to: d.to, sector: d.sector, toSector: c[0] });
+    else if (!c.length && (g = villaGuess_(d.unit, d.sector))) out.push({ id: d.id, type: d.type, unit: d.unit, party: d.party, from: d.from, to: d.to, sector: d.sector, toSector: g, weak: true });
   });
   return out;
 }
@@ -841,9 +863,9 @@ function applySectorFix(token, ids) {
     var n = 0;
     rows_('Docs').forEach(function (d) {
       if (!want[d.id]) return;
-      var c = unitSectors_(d.unit);
-      if (c.length !== 1 || c[0] === String(d.sector)) return;
-      d.sector = c[0]; d.unit = String(d.unit).split('·').pop().trim(); d.gates = '';   // بوابات القطاع الجديد بتتطبق لوحدها
+      var c = unitSectors_(d.unit), to = c.length === 1 ? c[0] : (!c.length ? villaGuess_(d.unit, d.sector) : '');
+      if (!to || to === String(d.sector)) return;
+      d.sector = to; d.unit = String(d.unit).split('·').pop().trim(); d.gates = '';   // بوابات القطاع الجديد بتتطبق لوحدها
       update_('Docs', d._row, d); n++;
     });
     return { moved: n };
