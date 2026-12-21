@@ -686,6 +686,37 @@ function sig_(d) {
   return [d.type, d.from, d.to, n(d.unit), d.type === 'delegation' ? n(d.party) + '|' + n(d.title) : n(d.description)].join('|');
 }
 
+// ===== مسح كل تصاريح العمل (وحدة / مشروعات / مرافق) نهائيًا — للأدمن بس =====
+// التفويضات وتصاريح المحلات وأي نوع تاني بيفضلوا زي ما هما. بيتمسح معاهم الاطّلاعات وحركات البوابات ولقطات CCTV بتاعتهم.
+var WORK_TYPES = ['unit', 'project', 'facility'];
+function purgeWorkPermits(token, confirmText) {
+  var user = session_(token);
+  need_(user, ['admin']);
+  var docs = rows_('Docs').filter(function (d) { return WORK_TYPES.indexOf(d.type) >= 0; });
+  if (String(confirmText || '').trim() !== 'امسح') return { dry: true, count: docs.length };   // أول دوسة: العدد بس
+  return withLock_(function () {
+    var ids = {};
+    rows_('Docs').forEach(function (d) { if (WORK_TYPES.indexOf(d.type) >= 0) ids[d.id] = 1; });
+    var keepRows = function (name, col) {
+      var sh = sheet_(name), last = sh.getLastRow();
+      if (last < 2) return 0;
+      var w = sh.getLastColumn(), h = header_(sh), k = h.indexOf(col), v = sh.getRange(2, 1, last - 1, w).getValues();
+      var keep = v.filter(function (r) { return !ids[String(r[k])]; });
+      var gone = v.length - keep.length;
+      if (!gone) return 0;
+      sh.getRange(2, 1, last - 1, w).clearContent();
+      if (keep.length) sh.getRange(2, 1, keep.length, w).setValues(keep);
+      if (sh.getMaxRows() > keep.length + 50) sh.deleteRows(keep.length + 51, sh.getMaxRows() - keep.length - 50);
+      return gone;
+    };
+    // صور CCTV بتاعتهم بتروح سلة الدرايف
+    var photos = 0;
+    rows_('Snaps').forEach(function (x) { if (ids[x.docId] && x.fileId) { try { DriveApp.getFileById(x.fileId).setTrashed(true); photos++; } catch (e) {} } });
+    var res = { count: keepRows('Docs', 'id'), acks: keepRows('Acks', 'docId'), moves: keepRows('Moves', 'docId'), snaps: keepRows('Snaps', 'docId'), photos: photos };
+    return res;
+  });
+}
+
 function importDocs(token, rows, source) {
   var user = session_(token);
   need_(user, ['admin']);

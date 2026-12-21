@@ -243,6 +243,16 @@
         <button class="btn sec" id="fixScan" style="margin-top:10px">🔍 افحص القطاعات</button>
         <div id="fixRes" style="margin-top:10px"></div>
       </div>
+      <div class="box" style="border-color:var(--bad,#b42318)">
+        <b>🗑️ مسح كل تصاريح العمل</b>
+        <p class="muted">بيمسح نهائي كل تصاريح العمل (وحدة / مشروعات / مرافق) ومعاها الاطّلاعات وحركات البوابات ولقطات CCTV بتاعتها. التفويضات وتصاريح المحلات مش بيتلمسوا. مفيش رجوع بعد المسح.</p>
+        <button class="btn sec" id="purgeAsk" type="button">احسب هيتمسح كام</button>
+        <div id="purgeBox" class="hide" style="margin-top:10px">
+          <div class="status" id="purgeSt"></div>
+          <input id="purgeTxt" placeholder="اكتب: امسح" autocomplete="off" style="margin-top:8px">
+          <button class="btn" id="purgeGo" type="button" style="margin-top:8px;background:#b42318;color:#fff">مسح نهائي</button>
+        </div>
+      </div>
       <div class="box">
         <b>استيراد داتا قديمة</b>
         <p class="muted">ارفع شيت Excel القديم زي ما هو: شيت التصاريح (WPT) أو شيت التفويضات (MSA Delegation). البرنامج بيقرا الأعمدة لوحده، ويوريك هيضيف إيه قبل ما يبدأ. اللي اتسجل قبل كده مش هيتكرر.</p>
@@ -1064,6 +1074,25 @@
     }; });
   }
   $('#newSector').onclick = function(){ sectorForm(null); };
+  // ===== مسح كل تصاريح العمل =====
+  $('#purgeAsk').onclick = function () {
+    var b = this; b.disabled = true;
+    call('purgeWorkPermits', token, '').then(function (r) {
+      $('#purgeBox').classList.remove('hide'); $('#purgeTxt').value = '';
+      $('#purgeSt').textContent = r.count ? 'هيتمسح ' + r.count + ' تصريح عمل. علشان تأكد اكتب «امسح» ودوس «مسح نهائي».' : 'مفيش تصاريح عمل على البرنامج.';
+      $('#purgeTxt').classList.toggle('hide', !r.count); $('#purgeGo').classList.toggle('hide', !r.count);
+    }).catch(function (e) { toast(e.message || e); }).then(function () { b.disabled = false; });
+  };
+  $('#purgeGo').onclick = function () {
+    if ($('#purgeTxt').value.trim() !== 'امسح') { toast('اكتب «امسح» الأول.'); $('#purgeTxt').focus(); return; }
+    var b = this; b.disabled = true; $('#purgeSt').textContent = 'بيمسح…';
+    call('purgeWorkPermits', token, 'امسح').then(function (r) {
+      $('#purgeSt').textContent = '✅ اتمسح ' + r.count + ' تصريح عمل' + (r.acks ? ' و' + r.acks + ' اطّلاع' : '') + (r.moves ? ' و' + r.moves + ' حركة بوابة' : '') + (r.snaps ? ' و' + r.snaps + ' لقطة CCTV' : '') + '.';
+      $('#purgeTxt').classList.add('hide'); $('#purgeGo').classList.add('hide');
+      refresh();
+    }).catch(function (e) { $('#purgeSt').textContent = e.message || e; }).then(function () { b.disabled = false; });
+  };
+
   // ===== استيراد شيتات Excel القديمة (تصاريح WPT والتفويضات) =====
   // قارئ xlsx صغير من غير مكتبات: بيفك الـ zip ويقرا الـ XML
   function unzip(buf){
