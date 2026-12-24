@@ -568,7 +568,8 @@
       '<div class="row"><span class="badge">' + esc(cfg.types[d.type]) + '</span><span class="st st-' + st[0] + '">' + st[1] + '</span>' +
       (d.refNo ? '<span class="muted" dir="ltr">' + esc(d.refNo) + '</span>' : '') + '</div>' +
       '<div class="ttl">' + esc(d.title || d.description || cfg.types[d.type]) + '</div>' +
-      '<div class="meta">📍 <b>' + esc(secName(d.sector)) + '</b>' + (d.unit ? ' · <span dir="auto">' + esc(d.unit) + '</span>' : '') + '</div>' +
+      '<div class="meta">📍 <b>' + esc(secName(d.sector)) + '</b></div>' +
+      (d.unit ? '<div class="meta">🏠 <span dir="auto">' + esc(d.unit) + '</span></div>' : '') +
       (d.party || d.contact ? '<div class="meta">🏷️ ' + esc(d.party) + (d.contact ? ' · <span dir="ltr">' + esc(d.contact) + '</span>' : '') + '</div>' : '') +
       '<div class="meta">📅 من ' + fmtD(d.from) + ' إلى ' + fmtD(d.to) + left + (d.labor ? ' · 👷 ' + esc(d.labor) + ' عامل' : '') + '</div>' +
       (d.workHours ? '<div class="meta">🕘 مواعيد العمل: <span dir="ltr">' + esc(d.workHours) + '</span></div>' : '') +
@@ -1220,7 +1221,7 @@
         if (sec === 'x1') sec = impSector(loc);
         if (sec === 'x1') { var uk = secTxt || loc || '(فاضي)'; res.unknown[uk] = (res.unknown[uk] || 0) + 1; }
         var key = [loc, unit, owner, reason, from, to].join('|').toLowerCase();
-        if (!groups[key]) { groups[key] = { type: 'delegation', sector: sec, unit: sec === 'x1' && loc ? loc + (unit ? ' · ' + unit : '') : unit, party: owner,
+        if (!groups[key]) { groups[key] = { type: 'delegation', sector: sec, unit: loc ? loc + (unit ? ' · ' + unit : '') : unit, party: owner,
           from: from, to: to, title: reason ? 'تفويض: ' + reason : 'تفويض', description: '', notes: note, people: [], createdAt: from + 'T07:00:00.000Z' }; order.push(key); }
         if (nm && !groups[key].people.some(function(p){ return p.name === nm; })) { groups[key].people.push({ name: nm, nid: '', phone: '', role: reason }); res.people++; }
       });
@@ -1242,7 +1243,7 @@
         var secTxt = c.sec >= 0 ? cellStr(r[c.sec]) : '', sec = secTxt ? impSector(secTxt) : 'x1', comp = cellStr(r[c.comp]), flag = c.flag >= 0 ? cellStr(r[c.flag]) : '';
         if (sec === 'x1') sec = impSector(loc);
         if (sec === 'x1') { var uk = secTxt || loc || '(فاضي)'; res.unknown[uk] = (res.unknown[uk] || 0) + 1; }
-        res.wpt.push({ type: WPT_TYPE[cellStr(r[c.cat]).toLowerCase()] || 'other', sector: sec, unit: sec === 'x1' && loc ? loc + (unit ? ' · ' + unit : '') : unit,
+        res.wpt.push({ type: WPT_TYPE[cellStr(r[c.cat]).toLowerCase()] || 'other', sector: sec, unit: loc ? loc + (unit ? ' · ' + unit : '') : unit,
           party: /^(owner|مالك)$/i.test(comp) ? 'المالك' : comp, from: from, to: to, title: '', description: desc,
           notes: { 'possible duplicate': 'ممكن يكون مكرر في الشيت القديم', 'long duration': 'مدة طويلة' }[flag.toLowerCase()] || '', people: [], createdAt: from + 'T07:00:00.000Z' });
       });
