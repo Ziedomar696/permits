@@ -50,6 +50,7 @@
   .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
   .chip{border:1px solid var(--line);background:#fff;border-radius:20px;padding:5px 12px;cursor:pointer;font-size:13px;font-weight:600}
   .chip.on{background:var(--pri);border-color:var(--pri);color:#fff}
+  .chip small.ppl{font-weight:500;opacity:.8}
   .chip b{background:var(--bad);color:#fff;border-radius:10px;padding:0 6px;margin-inline-start:4px;font-size:11px}
   .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin-bottom:10px}
   @media(max-width:600px){.filters{grid-template-columns:1fr 1fr}.filters .q{grid-column:1/-1}}
@@ -529,13 +530,22 @@
   function renderGroup(){
     var fs0 = $('#fSec').value, ft0 = $('#fType').value;   // الأرقام بتتحسب على القطاع والنوع المختارين في الفلتر
     var cdocs = docs.filter(function(d){ return (!fs0 || String(d.sector) === fs0) && (!ft0 || d.type === ft0); });
-    var counts = { active: 0, new: 0, soon: 0, old: 0, all: cdocs.length };
-    cdocs.forEach(function(d){ var s = status(d)[0]; if (s === 'on') counts.active++; if (s === 'soon') counts.soon++; if (s === 'old' || s === 'x') counts.old++; if (isNewFor(d)) counts.new++; });
+    var counts = { active: 0, new: 0, soon: 0, old: 0, all: cdocs.length }, ppl = { active: 0, new: 0, soon: 0, old: 0, all: 0 };
+    cdocs.forEach(function(d){
+      var s = status(d)[0], n = (d.people || []).length;
+      ppl.all += n;
+      if (s === 'on') { counts.active++; ppl.active += n; }
+      if (s === 'soon') { counts.soon++; ppl.soon += n; }
+      if (s === 'old' || s === 'x') { counts.old++; ppl.old += n; }
+      if (isNewFor(d)) { counts.new++; ppl.new += n; }
+    });
+    var showPpl = group === 'delegation' || cdocs.some(function(d){ return (d.people || []).length; });
     var newLbl = user.role === 'main_gate' ? 'جوه الكمبوند دلوقتي' : user.role === 'sector_gate' ? 'دخلوا ولسه ماوصلوش القطاع' : user.role === 'cctv' ? 'ناقص لقطة النهارده' : user.role === 'supervisor' ? 'لم أطّلع عليه' : 'بانتظار الاطّلاع';
     var cs = [['new', newLbl], ['active', 'ساري'], ['soon', 'قادم'], ['old', 'منتهي / ملغي'], ['all', 'الكل']];
     $('#chips').innerHTML = cs.map(function(c){
       return '<button class="chip' + (chip === c[0] ? ' on' : '') + '" data-c="' + c[0] + '">' + c[1] +
-        (c[0] === 'new' && counts.new ? '<b>' + counts.new + '</b>' : ' (' + counts[c[0]] + ')') + '</button>';
+        (c[0] === 'new' && counts.new ? '<b>' + counts.new + '</b>' : ' (' + counts[c[0]] + ')') +
+        (showPpl && ppl[c[0]] ? ' <small class="ppl">· 👤 ' + ppl[c[0]] + '</small>' : '') + '</button>';
     }).join('');
     $('#chips').querySelectorAll('.chip').forEach(function(b){ b.onclick = function(){ chip = b.dataset.c; renderList(); }; });
     var nb = $('#newBanner');
