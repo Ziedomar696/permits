@@ -515,7 +515,8 @@
     var q0 = $('#q').value.trim(), gpool = docs;
     if (q0 && foundQ && q0.indexOf(foundQ) === 0) { var hv = {}; docs.forEach(function(d){ hv[d.id] = 1; }); gpool = docs.concat(found.filter(function(d){ return !hv[d.id]; })); }
     $('#groups').innerHTML = GROUPS.map(function(g){
-      var mine = gpool.filter(function(d){ return groupOf(d) === g[0]; });
+      var fsG = $('#fSec').value;
+      var mine = gpool.filter(function(d){ return groupOf(d) === g[0] && (!fsG || String(d.sector) === fsG); });
       var n = q0 ? mine.filter(function(d){ return matches(d, q0); }).length : mine.filter(function(d){ return status(d)[0] === 'on'; }).length;
       var nw = mine.filter(isNewFor).length;
       return '<button class="grp' + (group === g[0] ? ' on' : '') + '" data-g="' + g[0] + '">' + g[1] + ' <small>(' + n + ')</small>' + (nw && isScoped() ? '<b>' + nw + '</b>' : '') + '</button>';
@@ -526,8 +527,10 @@
     try { renderGroup(); } finally { docs = allDocs; }
   }
   function renderGroup(){
-    var counts = { active: 0, new: 0, soon: 0, old: 0, all: docs.length };
-    docs.forEach(function(d){ var s = status(d)[0]; if (s === 'on') counts.active++; if (s === 'soon') counts.soon++; if (s === 'old' || s === 'x') counts.old++; if (isNewFor(d)) counts.new++; });
+    var fs0 = $('#fSec').value, ft0 = $('#fType').value;   // الأرقام بتتحسب على القطاع والنوع المختارين في الفلتر
+    var cdocs = docs.filter(function(d){ return (!fs0 || String(d.sector) === fs0) && (!ft0 || d.type === ft0); });
+    var counts = { active: 0, new: 0, soon: 0, old: 0, all: cdocs.length };
+    cdocs.forEach(function(d){ var s = status(d)[0]; if (s === 'on') counts.active++; if (s === 'soon') counts.soon++; if (s === 'old' || s === 'x') counts.old++; if (isNewFor(d)) counts.new++; });
     var newLbl = user.role === 'main_gate' ? 'جوه الكمبوند دلوقتي' : user.role === 'sector_gate' ? 'دخلوا ولسه ماوصلوش القطاع' : user.role === 'cctv' ? 'ناقص لقطة النهارده' : user.role === 'supervisor' ? 'لم أطّلع عليه' : 'بانتظار الاطّلاع';
     var cs = [['new', newLbl], ['active', 'ساري'], ['soon', 'قادم'], ['old', 'منتهي / ملغي'], ['all', 'الكل']];
     $('#chips').innerHTML = cs.map(function(c){
