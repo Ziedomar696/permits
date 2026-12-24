@@ -689,14 +689,15 @@ function sig_(d) {
 // ===== مسح كل تصاريح العمل (وحدة / مشروعات / مرافق) نهائيًا — للأدمن بس =====
 // التفويضات وتصاريح المحلات وأي نوع تاني بيفضلوا زي ما هما. بيتمسح معاهم الاطّلاعات وحركات البوابات ولقطات CCTV بتاعتهم.
 var WORK_TYPES = ['unit', 'project', 'facility'];
-function purgeWorkPermits(token, confirmText) {
+function purgeWorkPermits(token, confirmText, kind) {
   var user = session_(token);
   need_(user, ['admin']);
-  var docs = rows_('Docs').filter(function (d) { return WORK_TYPES.indexOf(d.type) >= 0; });
+  var TYPES = kind === 'delegation' ? ['delegation'] : WORK_TYPES;   // تصاريح العمل أو التفويضات بس، والباقي مش بيتلمس
+  var docs = rows_('Docs').filter(function (d) { return TYPES.indexOf(d.type) >= 0; });
   if (String(confirmText || '').trim() !== 'امسح') return { dry: true, count: docs.length };   // أول دوسة: العدد بس
   return withLock_(function () {
     var ids = {};
-    rows_('Docs').forEach(function (d) { if (WORK_TYPES.indexOf(d.type) >= 0) ids[d.id] = 1; });
+    rows_('Docs').forEach(function (d) { if (TYPES.indexOf(d.type) >= 0) ids[d.id] = 1; });
     var keepRows = function (name, col) {
       var sh = sheet_(name), last = sh.getLastRow();
       if (last < 2) return 0;

@@ -244,8 +244,9 @@
         <div id="fixRes" style="margin-top:10px"></div>
       </div>
       <div class="box" style="border-color:var(--bad,#b42318)">
-        <b>🗑️ مسح كل تصاريح العمل</b>
-        <p class="muted">بيمسح نهائي كل تصاريح العمل (وحدة / مشروعات / مرافق) ومعاها الاطّلاعات وحركات البوابات ولقطات CCTV بتاعتها. التفويضات وتصاريح المحلات مش بيتلمسوا. مفيش رجوع بعد المسح.</p>
+        <b>🗑️ مسح نهائي لنوع كامل</b>
+        <p class="muted">اختار النوع: بيتمسح نهائي هو ومعاه الاطّلاعات وحركات البوابات ولقطات CCTV بتاعته. الأنواع التانية وتصاريح المحلات مش بيتلمسوا. مفيش رجوع بعد المسح.</p>
+        <select id="purgeKind" style="margin-bottom:8px"><option value="work">تصاريح العمل (وحدة / مشروعات / مرافق)</option><option value="delegation">التفويضات</option></select>
         <button class="btn sec" id="purgeAsk" type="button">احسب هيتمسح كام</button>
         <div id="purgeBox" class="hide" style="margin-top:10px">
           <div class="status" id="purgeSt"></div>
@@ -1074,20 +1075,22 @@
     }; });
   }
   $('#newSector').onclick = function(){ sectorForm(null); };
-  // ===== مسح كل تصاريح العمل =====
+  // ===== مسح نهائي لنوع كامل (تصاريح العمل أو التفويضات) =====
+  function purgeLabel(){ return $('#purgeKind').value === 'delegation' ? 'تفويض' : 'تصريح عمل'; }
+  $('#purgeKind').onchange = function(){ $('#purgeBox').classList.add('hide'); };
   $('#purgeAsk').onclick = function () {
     var b = this; b.disabled = true;
-    call('purgeWorkPermits', token, '').then(function (r) {
+    call('purgeWorkPermits', token, '', $('#purgeKind').value).then(function (r) {
       $('#purgeBox').classList.remove('hide'); $('#purgeTxt').value = '';
-      $('#purgeSt').textContent = r.count ? 'هيتمسح ' + r.count + ' تصريح عمل. علشان تأكد اكتب «امسح» ودوس «مسح نهائي».' : 'مفيش تصاريح عمل على البرنامج.';
+      $('#purgeSt').textContent = r.count ? 'هيتمسح ' + r.count + ' ' + purgeLabel() + '. علشان تأكد اكتب «امسح» ودوس «مسح نهائي».' : 'مفيش ' + (purgeLabel() === 'تفويض' ? 'تفويضات' : 'تصاريح عمل') + ' على البرنامج.';
       $('#purgeTxt').classList.toggle('hide', !r.count); $('#purgeGo').classList.toggle('hide', !r.count);
     }).catch(function (e) { toast(e.message || e); }).then(function () { b.disabled = false; });
   };
   $('#purgeGo').onclick = function () {
     if ($('#purgeTxt').value.trim() !== 'امسح') { toast('اكتب «امسح» الأول.'); $('#purgeTxt').focus(); return; }
     var b = this; b.disabled = true; $('#purgeSt').textContent = 'بيمسح…';
-    call('purgeWorkPermits', token, 'امسح').then(function (r) {
-      $('#purgeSt').textContent = '✅ اتمسح ' + r.count + ' تصريح عمل' + (r.acks ? ' و' + r.acks + ' اطّلاع' : '') + (r.moves ? ' و' + r.moves + ' حركة بوابة' : '') + (r.snaps ? ' و' + r.snaps + ' لقطة CCTV' : '') + '.';
+    call('purgeWorkPermits', token, 'امسح', $('#purgeKind').value).then(function (r) {
+      $('#purgeSt').textContent = '✅ اتمسح ' + r.count + ' ' + purgeLabel() + (r.acks ? ' و' + r.acks + ' اطّلاع' : '') + (r.moves ? ' و' + r.moves + ' حركة بوابة' : '') + (r.snaps ? ' و' + r.snaps + ' لقطة CCTV' : '') + '.';
       $('#purgeTxt').classList.add('hide'); $('#purgeGo').classList.add('hide');
       refresh();
     }).catch(function (e) { $('#purgeSt').textContent = e.message || e; }).then(function () { b.disabled = false; });
@@ -1203,7 +1206,7 @@
     if (all.length) delegSheets = all;
     var groups = {}, order = [];
     delegSheets.forEach(function(s){
-      var h = findHeader(s.rows, D), c = { loc: h.col(['location']), unit: h.col(['unit']), owner: h.col(['owner name']), name: h.col(['delegation names']),
+      var h = findHeader(s.rows, D), c = { sec: h.col(['sector', 'القطاع']), loc: h.col(['location']), unit: h.col(['unit']), owner: h.col(['owner name']), name: h.col(['delegation names']),
         reason: h.col(['reason']), from: h.col(['date from']), to: h.col(['date to']) };
       res.sheets.push(s.name);
       s.rows.slice(h.at + 1).forEach(function(r){
@@ -1213,8 +1216,9 @@
         var from = impDate(r[c.from]), to = c.to >= 0 ? impDate(r[c.to]) : '', note = '';
         if (!from) { res.bad++; return; }
         if (!to) { var y = +from.slice(0, 4) + 1; to = y + from.slice(4); note = 'تاريخ النهاية مش متسجل في الشيت القديم، واتحسب سنة من البداية'; }
-        var sec = impSector(loc);
-        if (sec === 'x1') res.unknown[loc || '(فاضي)'] = (res.unknown[loc || '(فاضي)'] || 0) + 1;
+        var secTxt = c.sec >= 0 ? cellStr(r[c.sec]) : '', sec = secTxt ? impSector(secTxt) : 'x1';
+        if (sec === 'x1') sec = impSector(loc);
+        if (sec === 'x1') { var uk = secTxt || loc || '(فاضي)'; res.unknown[uk] = (res.unknown[uk] || 0) + 1; }
         var key = [loc, unit, owner, reason, from, to].join('|').toLowerCase();
         if (!groups[key]) { groups[key] = { type: 'delegation', sector: sec, unit: sec === 'x1' && loc ? loc + (unit ? ' · ' + unit : '') : unit, party: owner,
           from: from, to: to, title: reason ? 'تفويض: ' + reason : 'تفويض', description: '', notes: note, people: [], createdAt: from + 'T07:00:00.000Z' }; order.push(key); }
@@ -1224,7 +1228,7 @@
     res.deleg = order.map(function(k){ return groups[k]; });
     // تصاريح العمل WPT
     sheets.filter(function(s){ return findHeader(s.rows, W); }).forEach(function(s){
-      var h = findHeader(s.rows, W), c = { cat: h.col(['category', 'residential']), loc: h.col(['location']), unit: h.col(['unit']), desc: h.col(['type of wpt', 'typ of wpt']),
+      var h = findHeader(s.rows, W), c = { sec: h.col(['sector', 'القطاع']), cat: h.col(['category', 'residential']), loc: h.col(['location']), unit: h.col(['unit']), desc: h.col(['type of wpt', 'typ of wpt']),
         comp: h.col(['company']), from: h.col(['start date']), to: h.col(['end date']), flag: h.col(['review flag']) };
       res.sheets.push(s.name);
       s.rows.slice(h.at + 1).forEach(function(r){
@@ -1235,8 +1239,9 @@
         if (!from) { res.bad++; return; }
         if (!to) to = from;
         if (typeof r[c.unit] === 'number' && r[c.unit] > 40000 && r[c.unit] < 60000) unit = impDate(r[c.unit]).slice(8) + '/' + impDate(r[c.unit]).slice(5, 7);
-        var sec = impSector(loc), comp = cellStr(r[c.comp]), flag = c.flag >= 0 ? cellStr(r[c.flag]) : '';
-        if (sec === 'x1') res.unknown[loc || '(فاضي)'] = (res.unknown[loc || '(فاضي)'] || 0) + 1;
+        var secTxt = c.sec >= 0 ? cellStr(r[c.sec]) : '', sec = secTxt ? impSector(secTxt) : 'x1', comp = cellStr(r[c.comp]), flag = c.flag >= 0 ? cellStr(r[c.flag]) : '';
+        if (sec === 'x1') sec = impSector(loc);
+        if (sec === 'x1') { var uk = secTxt || loc || '(فاضي)'; res.unknown[uk] = (res.unknown[uk] || 0) + 1; }
         res.wpt.push({ type: WPT_TYPE[cellStr(r[c.cat]).toLowerCase()] || 'other', sector: sec, unit: sec === 'x1' && loc ? loc + (unit ? ' · ' + unit : '') : unit,
           party: /^(owner|مالك)$/i.test(comp) ? 'المالك' : comp, from: from, to: to, title: '', description: desc,
           notes: { 'possible duplicate': 'ممكن يكون مكرر في الشيت القديم', 'long duration': 'مدة طويلة' }[flag.toLowerCase()] || '', people: [], createdAt: from + 'T07:00:00.000Z' });
