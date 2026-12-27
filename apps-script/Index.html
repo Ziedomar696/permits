@@ -1310,9 +1310,9 @@
     'skaia & altea': '8', 'riva & salerno': '10', 'safi sands': '16', 'marina residences': '18', 'marassi bay': '15', 'victoria': '13' };
   function tabSector(name){
     var k = String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
-    if (UNIT_TAB[k]) return UNIT_TAB[k];
-    var s = cfg.sectors.filter(function(x){ return String(x.name).toLowerCase().trim() === k; })[0];
-    return s ? String(s.id) : '';
+    var id = impSector(name);   // اسم القطاع الحالي أو كلماته المفتاحية الأول
+    if (id !== 'x1') return id;
+    return UNIT_TAB[k] && cfg.sectors.some(function(x){ return String(x.id) === UNIT_TAB[k]; }) ? UNIT_TAB[k] : '';
   }
   function loadUnitsInfo(){
     call('unitsInfo', token).then(function(r){

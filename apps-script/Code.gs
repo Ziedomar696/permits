@@ -7,7 +7,8 @@
  *     الكود بيشتغل بس لما مايكونش فيه أي مدير.
  *  4) من شاشة «الحسابات» جوه البرنامج: تعمل الحسابات وتحدد صلاحية وقطاعات كل واحد.
  */
-var SETUP_CODE = 'MRS-4826';
+var SETUP_CODE = 'MRS-4826';   // الأفضل تحطه في Project Settings ← Script Properties باسم SETUP_CODE (بيتقدّم على اللي هنا)
+function setupCode_() { return PropertiesService.getScriptProperties().getProperty('SETUP_CODE') || SETUP_CODE; }
 
 var APP_TITLE = 'تصاريح وتفويضات مراسي';
 var TZ = 'Africa/Cairo';
@@ -51,7 +52,28 @@ var ROLES = { admin: 'مدير النظام', entry: 'إدخال بيانات', 
   main_gate: 'بوابة خارجية', sector_gate: 'بوابة قطاع' };
 function scoped_(role) { return role === 'supervisor' || role === 'cctv' || role === 'sector_gate'; }
 function isGate_(role) { return role === 'main_gate' || role === 'sector_gate'; }
-function sectorOfGate_(g) { for (var k in SECTOR_GATES) if (SECTOR_GATES[k].indexOf(g) >= 0) return k; return ''; }   // الأدوار اللي ليها قطاعات محددة
+// البوابات الداخلية بتتربط بالقطاع الحالي في شيت Sectors: بالاسم اللي قبل « - Gate» أولًا، وبعدين بالرقم القديم.
+// كده لو القطاعات اتعملت من جديد أو اتغيّرت أرقامها، حسابات بوابات القطاعات مش بتبوظ.
+var GATE_ALIAS = { 'greek main': 'greek & riva lagoons', 'greek apt': 'greek & riva lagoons', 'riva': 'riva & salerno', 'salerno': 'riva & salerno',
+  'blanca p1': 'blanca', 'blanca p2': 'blanca', 'blanca p3': 'blanca', 'blanca p4': 'blanca', 'marina front & views': 'marina front & marina views' };
+var _gateMap = null;
+function gnorm_(v) { return String(v || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+function gateMap_() {   // { sectorId: [gates] }
+  if (_gateMap) return _gateMap;
+  var secs = rows_('Sectors'), byName = {}, ids = {}, oldName = {};
+  secs.forEach(function (x) { byName[gnorm_(x.name)] = x.id; ids[x.id] = 1; });
+  DEFAULT_SECTORS.forEach(function (d) { oldName[d[0]] = gnorm_(d[1]); });
+  var map = {};
+  Object.keys(SECTOR_GATES).forEach(function (k) {
+    SECTOR_GATES[k].forEach(function (g) {
+      var pre = gnorm_(g.split(' - ')[0]);
+      var id = byName[pre] || byName[GATE_ALIAS[pre] || ''] || (ids[k] ? k : '') || byName[oldName[k] || ''];
+      if (id) (map[id] = map[id] || []).push(g);
+    });
+  });
+  return (_gateMap = map);
+}
+function sectorOfGate_(g) { var m = gateMap_(); for (var k in m) if (m[k].indexOf(g) >= 0) return k; return ''; }
 
 var DEFAULT_SECTORS = [
   ['1', 'Arezzo', 'سكني', 'arezzo, اريزو'],
@@ -135,7 +157,7 @@ function registerAdmin(code, name, username, password) {
   ensure_();
   return withLock_(function () {
     if (realAdmins_().length) throw new Error('فيه مدير متسجل بالفعل. ادخل بحسابك.');
-    if (String(code || '').trim() !== SETUP_CODE) throw new Error('كود التسجيل غلط.');
+    if (String(code || '').trim() !== setupCode_()) throw new Error('كود التسجيل غلط.');
     username = clean_(username, 40).toLowerCase();
     if (!/^[a-z0-9_\-]{3,40}$/.test(username)) throw new Error('اسم المستخدم إنجليزي وأرقام بس (٣ حروف على الأقل).');
     if (!clean_(name)) throw new Error('اكتب اسمك.');
@@ -212,7 +234,7 @@ function update_(name, row, obj) {
 
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  if (!lock.tryLock(30000)) throw new Error('البرنامج مشغول بحفظ حاجة تانية دلوقتي. استنى ثواني وجرّب تاني.');
   try { return fn(); } finally { lock.releaseLock(); }
 }
 
@@ -238,8 +260,9 @@ function makeToken_(u) {
 }
 
 function userObj_(u) {
-  return { username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role] || u.role,
-    sectors: String(u.sectors || '').split(',').map(function (s) { return s.trim(); }).filter(String), gate: u.gate || '' };
+  var sectors = String(u.sectors || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+  if (u.role === 'sector_gate' && u.gate) { var gs = sectorOfGate_(u.gate); if (gs) sectors = [gs]; }
+  return { username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role] || u.role, sectors: sectors, gate: u.gate || '' };
 }
 
 function session_(token) {
@@ -272,7 +295,7 @@ function resume(token) { var user = session_(token); return { user: user, config
 
 function changePassword(token, oldPw, newPw) {
   var me = session_(token);
-  if (String(newPw || '').length < 4) throw new Error('الباسورد الجديد لازم ٤ حروف على الأقل.');
+  if (String(newPw || '').length < 6) throw new Error('الباسورد الجديد لازم ٦ حروف على الأقل.');
   return withLock_(function () {
     var u = rows_('Users').filter(function (x) { return x.username === me.username; })[0];
     if (hash_(String(oldPw || ''), u.salt) !== u.hash) throw new Error('الباسورد القديم غلط.');
@@ -283,7 +306,7 @@ function changePassword(token, oldPw, newPw) {
 }
 
 function config_() {
-  return { types: TYPES, roles: ROLES, today: today_(), mainGates: MAIN_GATES, sectorGates: SECTOR_GATES,
+  return { types: TYPES, roles: ROLES, today: today_(), mainGates: MAIN_GATES, sectorGates: gateMap_(),
     sectors: rows_('Sectors').map(function (s) { return { id: s.id, name: s.name, kind: s.kind, keywords: s.keywords, gates: s.gates || '' }; }) };
 }
 
@@ -400,6 +423,8 @@ function ackDoc(token, id) {
   var user = session_(token);
   var d = rows_('Docs').filter(function (x) { return x.id === id; })[0];
   if (!d || !canSee_(user, d)) throw new Error('المستند مش موجود.');
+  var since = d.updatedAt || d.createdAt;
+  if (rows_('Acks').some(function (a) { return a.docId === id && a.username === user.username && a.at >= since; })) return true;
   return withLock_(function () {
     append_('Acks', { docId: id, username: user.username, name: user.name, at: now_() });
     return true;
@@ -558,12 +583,14 @@ function saveSnap_(user, docId, kind, fileId) {
 function getFile(token, fileId) {
   var user = session_(token);
   if (!fileId) throw new Error('مفيش مرفق.');
+  fileId = String(fileId);
   var snapDocs = {}; rows_('Snaps').forEach(function (x) { if (x.fileId === fileId) snapDocs[x.docId] = 1; });
   if (Object.keys(snapDocs).length && SNAP_VIEWERS.indexOf(user.role) < 0) throw new Error('مالكش صلاحية على الملف ده.');
-  if (scoped_(user.role)) {
-    var ok = rows_('Docs').some(function (d) { return (d.fileId === fileId || snapDocs[d.id]) && canSee_(user, d); });
-    if (!ok) throw new Error('مالكش صلاحية على الملف ده.');
-  }
+  // لازم الملف يكون مرفق تصريح أو لقطة كاميرا، والمستخدم يقدر يشوف التصريح ده
+  var ok = rows_('Docs').some(function (d) {
+    return (d.fileId === fileId || snapDocs[d.id]) && canSee_(user, d) && (!isGate_(user.role) || gateSees_(user, d));
+  });
+  if (!ok) throw new Error('مالكش صلاحية على الملف ده.');
   var f = DriveApp.getFileById(fileId), b = f.getBlob();
   return { b64: Utilities.base64Encode(b.getBytes()), mime: b.getContentType(), name: f.getName() };
 }
@@ -775,7 +802,7 @@ function saveUser(token, d) {
     var u = rows_('Users').filter(function (x) { return x.username === username; })[0];
     if (d.isNew && u) throw new Error('اسم المستخدم ده موجود.');
     if (!u) {
-      if (String(d.password || '').length < 4) throw new Error('الباسورد ٤ حروف على الأقل.');
+      if (String(d.password || '').length < 6) throw new Error('الباسورد ٦ حروف على الأقل.');
       u = { username: username, createdAt: now_() };
     }
     if (u.role === 'admin' && (d.role !== 'admin' || d.active === false)) {
@@ -784,6 +811,7 @@ function saveUser(token, d) {
     }
     u.name = clean_(d.name, 80); u.role = d.role; u.sectors = sectors.join(','); u.gate = gate;
     u.active = d.active === false ? 'no' : 'yes';
+    if (d.password && String(d.password).length < 6) throw new Error('الباسورد ٦ حروف على الأقل.');
     if (d.password) { u.salt = Utilities.getUuid().slice(0, 8); u.hash = hash_(String(d.password), u.salt); }
     if (u._row) update_('Users', u._row, u); else append_('Users', u);
     return true;
@@ -799,10 +827,10 @@ function saveSector(token, d) {
     if (!s) s = { id: 's' + Utilities.getUuid().slice(0, 5) };
     s.name = clean_(d.name, 80); s.kind = d.kind === 'تجاري' ? 'تجاري' : 'سكني'; s.keywords = clean_(d.keywords, 300);
     // البوابات المسموحة للعمالة في القطاع ده (خارجية + داخلية)
-    var allowed = MAIN_GATES.concat(SECTOR_GATES[s.id] || []);
+    var allowed = MAIN_GATES.concat(gateMap_()[s.id] || []);
     s.gates = (Array.isArray(d.gates) ? d.gates : []).filter(function (g) { return allowed.indexOf(g) >= 0; }).join(', ');
     if (s._row) update_('Sectors', s._row, s); else append_('Sectors', s);
-    _secGates = null;
+    _secGates = null; _gateMap = null;
     return config_();
   });
 }
@@ -892,14 +920,21 @@ function applySectorFix(token, ids) {
   need_(session_(token), ['admin']);
   var want = {}; (ids || []).forEach(function (i) { want[i] = 1; });
   return withLock_(function () {
-    var n = 0;
-    rows_('Docs').forEach(function (d) {
-      if (!want[d.id]) return;
-      var c = unitSectors_(d.unit), to = c.length === 1 ? c[0] : (!c.length ? villaGuess_(d.unit, d.sector) : '');
-      if (!to || to === String(d.sector)) return;
-      d.sector = to; d.unit = String(d.unit).split('·').pop().trim(); d.gates = '';   // بوابات القطاع الجديد بتتطبق لوحدها
-      update_('Docs', d._row, d); n++;
+    var sh = sheet_('Docs'), last = sh.getLastRow();
+    if (last < 2) return { moved: 0 };
+    var h = header_(sh), iId = h.indexOf('id'), iS = h.indexOf('sector'), iU = h.indexOf('unit'), iG = h.indexOf('gates');
+    var v = sh.getRange(2, 1, last - 1, h.length).getValues(), n = 0;
+    v.forEach(function (r) {
+      var id = cell_(r[iId]); if (!want[id]) return;
+      var unit = cell_(r[iU]), sec = cell_(r[iS]);
+      var c = unitSectors_(unit), to = c.length === 1 ? c[0] : (!c.length ? villaGuess_(unit, sec) : '');
+      if (!to || to === sec) return;
+      r[iS] = to; r[iU] = unit.split('·').pop().trim(); r[iG] = '';   // بوابات القطاع الجديد بتتطبق لوحدها
+      n++;
     });
+    if (n) {   // ٣ كتابات بس مهما كان العدد
+      [iS, iU, iG].forEach(function (i) { sh.getRange(2, i + 1, v.length, 1).setValues(v.map(function (r) { return [out_(cell_(r[i]))]; })); });   // out_: الأرقام ماتتحولش تواريخ
+    }
     return { moved: n };
   });
 }
@@ -930,7 +965,7 @@ function deleteSector(token, id) {
     if (nDocs || nUsers.length) throw new Error('القطاع ده عليه ' + (nDocs ? nDocs + ' تصريح/تفويض' : '') + (nDocs && nUsers.length ? ' و' : '') +
       (nUsers.length ? 'حسابات: ' + nUsers.join('، ') : '') + '. انقلهم لقطاع تاني الأول، وبعدين امسحه.');
     sheet_('Sectors').deleteRow(s._row);
-    _secGates = null;
+    _secGates = null; _gateMap = null;
     return config_();
   });
 }
