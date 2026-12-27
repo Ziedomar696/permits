@@ -275,6 +275,7 @@
   var $ = function(s){ return document.querySelector(s); };
   var TOKEN_KEY = 'mp-permits-token';
   var token = null, user = null, cfg = null, docs = [], today = '';
+  var dataVer = '', PAGE = 60, shown = PAGE;
   var view = 'list', chip = 'active', att = null, editingId = null, seen = {}, firstLoad = true, pollT = null, audioCtx = null;
 
   // ===== السيرفر =====
@@ -410,7 +411,7 @@
   };
   $('#lp').onkeydown = function(e){ if (e.key === 'Enter') $('#lbtn').click(); };
   function logout(silent){
-    token = null; store(TOKEN_KEY, null); clearInterval(pollT); docs = []; seen = {}; firstLoad = true;
+    token = null; store(TOKEN_KEY, null); clearInterval(pollT); docs = []; dataVer = ''; seen = {}; firstLoad = true;
     showLogin(); if (silent) $('#lerr').textContent = 'انتهت الجلسة، ادخل تاني.';
   }
   $('#outBtn').onclick = function(){ logout(); };
@@ -469,8 +470,9 @@
   // ===== القائمة =====
   function refresh(){
     if (!token) return;
-    return call('listDocs', token, {}).then(function(r){
-      today = r.today; docs = r.docs;
+    return call('listDocs', token, { ver: dataVer }).then(function(r){
+      if (r.same) return;   // مفيش أي تغيير من آخر مرة
+      dataVer = r.ver || ''; today = r.today; docs = r.docs;
       var fresh = docs.filter(isNewFor).filter(function(d){ return !seen[d.id + d.updatedAt]; });
       if (!firstLoad && fresh.length && isScoped()) { beep(); toast('وصلك ' + fresh.length + ' جديد'); }
       fresh.forEach(function(d){ seen[d.id + d.updatedAt] = 1; });
@@ -478,7 +480,7 @@
       renderList();
     }).catch(function(e){ if (!/الجلسة/.test(e.message)) toast(e.message); });
   }
-  ['#q', '#fSec', '#fType'].forEach(function(s){ $(s).addEventListener('input', renderList); });
+  ['#q', '#fSec', '#fType'].forEach(function(s){ $(s).addEventListener('input', function(){ shown = PAGE; renderList(); }); });
   // البحث بيدوّر كمان في الداتا القديمة على السيرفر
   var found = [], foundQ = '', qT = null;
   $('#q').addEventListener('input', function(){
@@ -503,7 +505,7 @@
     sel.innerHTML = '<option value="">' + (kind ? 'كل الأماكن التجارية' : 'كل القطاعات') + '</option>' + sectorOptions(true, kind);
     sel.value = Array.prototype.some.call(sel.options, function(o){ return o.value === cur; }) ? cur : '';
   }
-  function setGroup(g){ group = g; store('mp-group', g); applyGroupFilters(); renderList(); }
+  function setGroup(g){ group = g; shown = PAGE; store('mp-group', g); applyGroupFilters(); renderList(); }
 
   function matches(d, q){
     if (!q) return true;
@@ -547,7 +549,7 @@
         (c[0] === 'new' && counts.new ? '<b>' + counts.new + '</b>' : ' (' + counts[c[0]] + ')') +
         (showPpl && ppl[c[0]] ? ' <small class="ppl">· 👤 ' + ppl[c[0]] + '</small>' : '') + '</button>';
     }).join('');
-    $('#chips').querySelectorAll('.chip').forEach(function(b){ b.onclick = function(){ chip = b.dataset.c; renderList(); }; });
+    $('#chips').querySelectorAll('.chip').forEach(function(b){ b.onclick = function(){ chip = b.dataset.c; shown = PAGE; renderList(); }; });
     var nb = $('#newBanner');
     if (user.role === 'sector_gate' && counts.new && chip !== 'new') { nb.textContent = '🚧 ' + counts.new + ' عمالة دخلت من البوابة الخارجية وجاية على القطاع — اضغط هنا'; nb.classList.remove('hide'); nb.onclick = function(){ chip = 'new'; renderList(); }; }
     else if (isScoped() && counts.new && chip !== 'new') { nb.textContent = user.role === 'cctv' ? '📷 ' + counts.new + ' تصريح ساري النهارده ناقصه لقطة دخول أو خروج — اضغط هنا' : '🔔 عندك ' + counts.new + ' تصريح/تفويض جديد لسه ماطّلعتش عليه — اضغط هنا'; nb.classList.remove('hide'); nb.onclick = function(){ chip = 'new'; renderList(); }; }
@@ -567,7 +569,12 @@
       return (!fs || String(d.sector) === fs) && (!ft || d.type === ft) && matches(d, q);
     });
     if (chip === 'active' || chip === 'soon') list.sort(function(a, b){ return a.to < b.to ? -1 : 1; });
-    $('#list').innerHTML = list.length ? list.map(card).join('') : '<div class="empty">' + (q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>';
+    // بنعرض أول ٦٠ كارت بس (أسرع بكتير)، والباقي بزرار
+    var more = list.length - shown;
+    $('#list').innerHTML = list.length ? list.slice(0, shown).map(card).join('') +
+      (more > 0 ? '<button class="btn sec" id="moreBtn" style="width:100%;margin-bottom:12px">عرض ' + Math.min(PAGE, more) + ' كمان (فاضل ' + more + ')</button>' : '')
+      : '<div class="empty">' + (q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>';
+    if ($('#moreBtn')) $('#moreBtn').onclick = function(){ shown += PAGE; renderList(); };
     $('#list').querySelectorAll('[data-a]').forEach(function(b){ b.onclick = function(){ act(b.dataset.a, b.dataset.id, b); }; });
   }
 

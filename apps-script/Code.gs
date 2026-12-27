@@ -120,6 +120,7 @@ function ensure_() {
   });
   moveMarina_();
   secret_();
+  bump_();
   p.setProperty('READY', '3');
 }
 
@@ -235,7 +236,46 @@ function update_(name, row, obj) {
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('البرنامج مشغول بحفظ حاجة تانية دلوقتي. استنى ثواني وجرّب تاني.');
-  try { return fn(); } finally { lock.releaseLock(); }
+  try { var r = fn(); bump_(); return r; } finally { lock.releaseLock(); }
+}
+
+// لو حد عدّل في الشيت بإيده: النسخة المحفوظة تتجدد على طول (Simple trigger، بيشتغل لوحده من غير إعداد)
+function onEdit() { try { bump_(); } catch (e) {} }
+
+// ===== السرعة: نسخة محفوظة مؤقتًا من الشيتات =====
+// أي حفظ (كل حاجة بتعدّي على withLock_) بيغيّر رقم النسخة DATA_VER، فالنسخة المحفوظة القديمة ماتتقراش تاني.
+function ver_() { return PropertiesService.getScriptProperties().getProperty('DATA_VER') || '0'; }
+function bump_() { PropertiesService.getScriptProperties().setProperty('DATA_VER', String(Date.now()) + Math.floor(Math.random() * 1000)); }
+var BIG_CHUNK = 90000;
+function cachePutBig_(name, tag, data) {
+  try {
+    var b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(data), 'application/json')).getBytes());
+    var n = Math.ceil(b64.length / BIG_CHUNK), obj = {};
+    if (n > 80) return;   // أكبر من حد الكاش: نقرا من الشيت عادي
+    for (var i = 0; i < n; i++) obj[name + '|' + i] = b64.substr(i * BIG_CHUNK, BIG_CHUNK);
+    obj[name + '|meta'] = JSON.stringify({ tag: tag, n: n, at: Date.now() });
+    CacheService.getScriptCache().putAll(obj, 21600);
+  } catch (e) {}
+}
+function cacheGetBig_(name, tag) {
+  try {
+    var c = CacheService.getScriptCache(), meta = c.get(name + '|meta');
+    if (!meta) return null;
+    var m = JSON.parse(meta);
+    if (m.tag !== tag || Date.now() - (m.at || 0) > 15 * 60000) return null;   // أقصى عمر ١٥ دقيقة
+    var keys = []; for (var i = 0; i < m.n; i++) keys.push(name + '|' + i);
+    var got = c.getAll(keys), b64 = '';
+    for (var j = 0; j < keys.length; j++) { if (!got[keys[j]]) return null; b64 += got[keys[j]]; }
+    return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(b64), 'application/x-gzip')).getDataAsString());
+  } catch (e) { return null; }
+}
+var _crows = {};
+/** نفس rows_ بس من الكاش لو النسخة ما اتغيرتش (للقراية بس — الحفظ بيستخدم rows_ على طول). */
+function crows_(name) {
+  if (_crows[name]) return _crows[name];
+  var tag = ver_(), v = cacheGetBig_('rows:' + name, tag);
+  if (!v) { v = rows_(name); cachePutBig_('rows:' + name, tag, v); }
+  return (_crows[name] = v);
 }
 
 // ===== أدوات =====
@@ -270,7 +310,7 @@ function session_(token) {
   if (p.length !== 4) throw new Error('SESSION_EXPIRED');
   var body = p.slice(0, 3).join('.');
   if (sign_(body) !== p[3] || Number(p[1]) < Date.now()) throw new Error('SESSION_EXPIRED');
-  var u = rows_('Users').filter(function (x) { return x.username === p[0]; })[0];
+  var u = crows_('Users').filter(function (x) { return x.username === p[0]; })[0];
   if (!u || u.active !== 'yes' || String(u.hash).slice(0, 6) !== p[2]) throw new Error('SESSION_EXPIRED');
   return userObj_(u);
 }
@@ -321,25 +361,27 @@ function parseJson_(s) { try { var v = JSON.parse(s || '[]'); return Array.isArr
 function listDocs(token, opts) {
   var user = session_(token);
   opts = opts || {};
+  var stamp = ver_() + '|' + today_();
+  if (opts.ver && opts.ver === stamp && !opts.q) return { same: true, ver: stamp };   // مفيش جديد: رد سريع من غير ما نقرا أي شيت
   var keepFrom = Utilities.formatDate(new Date(Date.now() - (opts.days || 60) * 864e5), TZ, 'yyyy-MM-dd');
   var docs;
   if (opts.q) {   // بحث في كل الداتا (القديمة كمان)
     var q = norm_(opts.q);
-    docs = rows_('Docs').filter(function (d) {
+    docs = crows_('Docs').filter(function (d) {
       return canSee_(user, d) && norm_([d.refNo, d.unit, d.party, d.contact, d.title, d.description, d.notes, d.people, d.vehicles].join(' ')).indexOf(q) >= 0;
     }).sort(function (a, b) { return a.to < b.to ? 1 : -1; }).slice(0, 80);
-  } else docs = rows_('Docs').filter(function (d) { return canSee_(user, d) && (opts.all || d.to >= keepFrom || !d.to); });
+  } else docs = crows_('Docs').filter(function (d) { return canSee_(user, d) && (opts.all || d.to >= keepFrom || !d.to); });
   if (isGate_(user.role)) docs = docs.filter(function (d) { return gateSees_(user, d); });
   var day = today_(), moveBy = {};
   if (MOVE_VIEWERS.indexOf(user.role) >= 0 || isGate_(user.role))
-    rows_('Moves').forEach(function (m) { if (isGate_(user.role) && m.day !== day) return; (moveBy[m.docId] = moveBy[m.docId] || []).push(moveOut_(m)); });
+    crows_('Moves').forEach(function (m) { if (isGate_(user.role) && m.day !== day) return; (moveBy[m.docId] = moveBy[m.docId] || []).push(moveOut_(m)); });
   var snapBy = {};
-  rows_('Snaps').forEach(function (x) { (snapBy[x.docId] = snapBy[x.docId] || []).push({ id: x.id, day: x.day, kind: x.kind, fileId: x.fileId, at: x.at, byName: x.byName }); });
-  var ackRows = rows_('Acks'), byDoc = {};
+  crows_('Snaps').forEach(function (x) { (snapBy[x.docId] = snapBy[x.docId] || []).push({ id: x.id, day: x.day, kind: x.kind, fileId: x.fileId, at: x.at, byName: x.byName }); });
+  var ackRows = crows_('Acks'), byDoc = {};
   ackRows.forEach(function (a) { (byDoc[a.docId] = byDoc[a.docId] || []).push(a); });
-  var sups = user.role === 'supervisor' ? [] : rows_('Users').filter(function (u) { return u.role === 'supervisor' && u.active === 'yes'; }).map(userObj_);
+  var sups = user.role === 'supervisor' ? [] : crows_('Users').filter(function (u) { return u.role === 'supervisor' && u.active === 'yes'; }).map(userObj_);
   return {
-    today: today_(),
+    today: today_(), ver: stamp,
     docs: docs.map(function (d) {
       var mine = (byDoc[d.id] || []).filter(function (a) { return a.at >= (d.updatedAt || d.createdAt); });
       var o = {};
