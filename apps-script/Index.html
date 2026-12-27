@@ -1195,11 +1195,14 @@
     });
   }
 
-  var IMP_MAP = { 'arezzo':'1','verona':'2','isola':'3','veneto':'4','catania':'5','greek':'6','riva lagoons':'6','riva lagoon':'6',
-    'lea':'7','faya':'7','lea & faya':'7','faya - lea':'7','faya & lea':'7','skaia':'8','altea':'8','riva views':'9','riva view':'9','riva':'10','salerno':'10','riva salerno':'10',
-    'blanca':'11','valencia':'12','vectoria':'13','victoria':'13','verdi':'14','marassi bay':'15',
-    'safi':'16','safi 1':'16','safi 2':'16','safi sands':'16','safi sands 1':'16','safi sands 2':'16','safi sands 2 - 1':'16','safi 1 - 2':'16',
-    'celia':'17','marina':'m1','marina 1':'m1','marina r1':'m1','marina r2':'m1','marina s1':'m1','marina s2':'m1','marina residences':'18','marina 2':'19','marina west':'19','marina front':'20','marina views':'20','marina promenade':'c2','vida hotel':'c2' };
+  // أسماء بتتكتب في الشيتات القديمة بشكل مختلف ← اسم القطاع في البرنامج (بالاسم مش بالرقم، علشان أرقام القطاعات اتغيرت)
+  // الأماكن اللي ممكن تبقى في أكتر من قطاع (زي Safi أو Marina لوحدها) مش هنا عن قصد: بتظهر في التحذير وتكتب قطاعها في عمود Sector.
+  var IMP_MAP = { 'riva lagoon': 'greek & riva lagoons', 'riva lagoons': 'greek & riva lagoons', 'greek': 'greek & riva lagoons',
+    'lea': 'lea & faya', 'faya': 'lea & faya', 'faya - lea': 'lea & faya', 'faya & lea': 'lea & faya', 'skaia': 'skaia & altea', 'altea': 'skaia & altea',
+    'riva view': 'riva views', 'riva': 'riva & salerno', 'salerno': 'riva & salerno', 'riva salerno': 'riva & salerno', 'victoria': 'vectoria',
+    'safi 1': 'safi sands 1', 'safi 2': 'safi sands 2', 'safi sand 1': 'safi sands 1', 'safi sand 2': 'safi sands 2',
+    'marina 2': 'marina 2 & marina west', 'marina west': 'marina 2 & marina west', 'marina front': 'marina front & marina views', 'marina views': 'marina front & marina views',
+    'marina front & views': 'marina front & marina views', 'marina res': 'marina residences' };
   function impNorm(v){ return String(v || '').toLowerCase().replace(/\s*&\s*/g, ' & ').replace(/\s*-\s*/g, ' - ').replace(/\s+/g, ' ').trim(); }
   function impSector(loc){
     var k = impNorm(loc); if (!k) return 'x1';
@@ -1207,8 +1210,9 @@
     var s = cfg.sectors.filter(function(x){ return impNorm(x.name) === k; })[0]
       || cfg.sectors.filter(function(x){ return String(x.keywords || '').split(/[,،]/).some(function(w){ return impNorm(w) === k; }); })[0];
     if (s) return String(s.id);
-    var id = IMP_MAP[k];
-    return id && cfg.sectors.some(function(x){ return String(x.id) === id; }) ? id : 'x1';
+    var alias = IMP_MAP[k];
+    var t = alias && cfg.sectors.filter(function(x){ return impNorm(x.name) === alias; })[0];
+    return t ? String(t.id) : 'x1';
   }
   function pad2(n){ return (n < 10 ? '0' : '') + n; }
   function impDate(v){
@@ -1326,13 +1330,13 @@
     })();
   };
   // ===== كشف الوحدات وتصحيح القطاعات =====
-  var UNIT_TAB = { 'marina front & marina views': '20', 'marina front & views': '20', 'marina 2 & marina west': '19', 'greek & riva lagoons': '6', 'lea & faya': '7', 'faya & lea': '7',
-    'skaia & altea': '8', 'riva & salerno': '10', 'safi sands': '16', 'marina residences': '18', 'marassi bay': '15', 'victoria': '13' };
+  var UNIT_TAB = { 'marina front & views': 'Marina Front & Marina Views', 'faya & lea': 'Lea & Faya', 'victoria': 'Vectoria' };   // بالاسم مش بالرقم
   function tabSector(name){
     var k = String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
     var id = impSector(name);   // اسم القطاع الحالي أو كلماته المفتاحية الأول
     if (id !== 'x1') return id;
-    return UNIT_TAB[k] && cfg.sectors.some(function(x){ return String(x.id) === UNIT_TAB[k]; }) ? UNIT_TAB[k] : '';
+    var t = UNIT_TAB[k] && cfg.sectors.filter(function(x){ return impNorm(x.name) === impNorm(UNIT_TAB[k]); })[0];
+    return t ? String(t.id) : '';
   }
   function loadUnitsInfo(){
     call('unitsInfo', token).then(function(r){
