@@ -1046,7 +1046,8 @@
       '<label>اسم المستخدم (إنجليزي)<input id="uu" dir="ltr" value="' + esc(u.username || '') + '"' + (isNew ? '' : ' disabled') + '></label>' +
       '<label>الصلاحية<select id="ur">' + Object.keys(cfg.roles).map(function(k){ return '<option value="' + k + '"' + (u.role === k ? ' selected' : '') + '>' + esc(cfg.roles[k]) + '</option>'; }).join('') + '</select></label>' +
       '<label>' + (isNew ? 'الباسورد' : 'باسورد جديد (سيبه فاضي لو مش هتغيّره)') + '<input id="upw" dir="ltr"></label></div>' +
-      '<label id="ugate" class="hide" style="margin-top:10px">البوابة<select id="ug"></select></label>' +
+      '<div class="grid" style="margin-top:10px"><label id="ugsec" class="hide">القطاع<select id="ugs"></select></label>' +
+      '<label id="ugate" class="hide">البوابة<select id="ug"></select></label></div>' +
       '<p class="muted" id="rhint" style="margin:8px 0 0"></p><div id="usecs" style="margin-top:10px"><label>القطاعات اللي هيستلمها</label><div class="secs">' + secs + '</div></div>' +
       (isNew ? '' : '<label style="margin-top:10px;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="ua" style="width:auto;margin:0"' + (u.active ? ' checked' : '') + '>الحساب شغال</label>') +
       '<div class="err" id="uerr"></div><div class="row"><button class="btn" id="uok">حفظ</button><button class="btn ghost" id="uno">رجوع</button></div>');
@@ -1061,9 +1062,21 @@
       var r = $('#ur').value;
       $('#usecs').classList.toggle('hide', ['supervisor', 'cctv'].indexOf(r) < 0); $('#rhint').textContent = HINT[r] || '';
       $('#ugate').classList.toggle('hide', r !== 'main_gate' && r !== 'sector_gate');
+      $('#ugsec').classList.toggle('hide', r !== 'sector_gate');
       if (r === 'main_gate') $('#ug').innerHTML = cfg.mainGates.map(function(g){ return '<option' + (u.gate === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('');
-      if (r === 'sector_gate') $('#ug').innerHTML = Object.keys(cfg.sectorGates).map(function(k){ return '<optgroup label="' + esc(secName(k)) + '">' + cfg.sectorGates[k].map(function(g){ return '<option' + (u.gate === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('') + '</optgroup>'; }).join('');
+      if (r === 'sector_gate') {
+        // الأول القطاع، وبعدين بواباته بس
+        var withGates = cfg.sectors.filter(function(x){ return (cfg.sectorGates[x.id] || []).length; });
+        var curSec = $('#ugs').value || withGates.map(function(x){ return String(x.id); }).filter(function(k){ return (cfg.sectorGates[k] || []).indexOf(u.gate) >= 0; })[0] || '';
+        $('#ugs').innerHTML = '<option value="">— اختار القطاع —</option>' + withGates.map(function(x){ return '<option value="' + esc(x.id) + '"' + (String(x.id) === curSec ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('');
+        gatesOf();
+      }
     };
+    var gatesOf = function(){
+      var k = $('#ugs').value, list = k ? (cfg.sectorGates[k] || []) : [];
+      $('#ug').innerHTML = list.length ? list.map(function(g){ return '<option' + (u.gate === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('') : '<option value="">اختار القطاع الأول</option>';
+    };
+    $('#ugs').onchange = gatesOf;
     $('#ur').onchange = tog; tog();
     $('#uno').onclick = closeDialog;
     $('#uok').onclick = function(){
