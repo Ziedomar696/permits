@@ -1127,10 +1127,13 @@ function matchUnit(token, sector, text) {
   var n = function (v) { return String(v || '').toUpperCase().replace(/^\s*MARASSI\s+/, '').replace(/[^A-Z0-9]/g, ''); };
   var want = n(text);
   if (!want) return { exact: '', list: [] };
-  var units = crows_('Units').filter(function (u) { return String(u.sector) === String(sector); }).map(function (u) { return u.code; });
-  if (!units.length) return { exact: '', list: [], noUnits: true };
+  var all = crows_('Units');
+  var units = all.filter(function (u) { return String(u.sector) === String(sector); }).map(function (u) { return u.code; });
   var exact = units.filter(function (c) { return n(c) === want; })[0];
   if (exact) return { exact: exact, list: [] };
+  var elsewhere = all.filter(function (u) { return n(u.code) === want; })[0];   // موجودة في الكشف بس تحت قطاع تاني
+  if (elsewhere) return { exact: '', list: [], otherSector: String(elsewhere.sector), otherCode: elsewhere.code };
+  if (!units.length) return { exact: '', list: [], noUnits: true };
   var dist = function (a, b) {   // Levenshtein صغير
     var m = a.length, k = b.length, d = []; for (var i = 0; i <= m; i++) { d[i] = [i]; } for (var j = 0; j <= k; j++) d[0][j] = j;
     for (i = 1; i <= m; i++) for (j = 1; j <= k; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));

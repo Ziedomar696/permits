@@ -1043,6 +1043,8 @@
       if (!sec || !code) return;
       call('matchUnit', token, sec, code).then(function(m){
         if (my !== chkSeq || !$('#rmu')) return;
+        if (m.otherSector) { box.className = 'status warn'; box.innerHTML = '⚠️ الوحدة دي متسجلة في كشف الوحدات تحت قطاع <b>' + esc(secName(m.otherSector)) + '</b>. لو ده غلط في الكشف، ارفع كشف الوحدات تاني من «القطاعات». <button type="button" class="btn sec sm" id="useOther">انقل البلاغ لـ ' + esc(secName(m.otherSector)) + '</button>';
+          $('#useOther').onclick = function(){ $('#rs').value = m.otherSector; checkUnit(code); }; return; }
         if (m.noUnits) { box.innerHTML = '<span class="muted">كشف الوحدات مش مرفوع للقطاع ده، فالوحدة ماتراجعتش.</span>'; return; }
         if (m.exact) { var p = parseCallMsg(m.exact); if (p.unit) $('#ru2').value = p.unit; box.className = 'status ok'; box.textContent = '✓ الوحدة موجودة في كشف وحدات ' + secName(sec) + ': ' + m.exact; return; }
         box.className = 'status warn';
