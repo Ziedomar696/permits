@@ -25,7 +25,7 @@ var SCHEMA = {
   Units: ['code', 'sector'],   // كشف الوحدات الرسمي (MSA Units - By Parcel): كل وحدة وقطاعها
   // بلاغات الكول سنتر: شيت لوحده. ساري ٧٢ ساعة من وقت التسجيل، وبيتقفل أول ما يتسجل خروج
   Reports: ['id', 'createdAt', 'createdBy', 'createdByName', 'kind', 'sector', 'unit', 'details', 'expiresAt', 'status',
-    'closedAt', 'closedBy', 'closedByName', 'closeNote', 'fileId', 'fileName', 'fileMime', 'updatedAt', 'gates', 'cancelReason']
+    'closedAt', 'closedBy', 'closedByName', 'closeNote', 'fileId', 'fileName', 'fileMime', 'updatedAt', 'gates', 'cancelReason', 'alertSeen']
 };
 
 // البوابات (من شيت MSA_Gates): الرئيسية + بوابات كل قطاع حسب رقمه
@@ -58,6 +58,13 @@ var REPORT_HOURS = 72;
 var REPORT_MAKERS = ['admin', 'entry', 'emaar'];   // الإدارة ومشرف أمن إعمار
 var REPORT_CLOSERS = ['admin', 'supervisor'];       // بالإضافة للبوابات (بتسجيل الخروج)
 var ALERT_DAYS = 7;   // تنبيهات البلاغات اللي خلصت مدتها بتفضل ظاهرة أسبوع لحد ما حد يراجعها
+var NIGHT_HOUR = 18;  // تنبيه «دخل ولسه مخرجش» بيظهر الساعة ٦ مساءً كل يوم
+/** آخر «٦ مساءً» عدّت (بتوقيت مصر): { at: ms, day: 'yyyy-MM-dd' } */
+function nightMark_() {
+  var now = new Date(), day = Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), hr = +Utilities.formatDate(now, TZ, 'HH'), off = Utilities.formatDate(now, TZ, 'XXX');
+  if (hr < NIGHT_HOUR) day = Utilities.formatDate(new Date(now.getTime() - 864e5), TZ, 'yyyy-MM-dd');
+  return { at: new Date(day + 'T' + ('0' + NIGHT_HOUR).slice(-2) + ':00:00' + off).getTime(), day: day };
+}
 var REVIEWERS = ['admin', 'emaar', 'supervisor'];
 
 var ROLES = { admin: 'مدير النظام', entry: 'إدخال بيانات', supervisor: 'مشرف قطاع', emaar: 'مشرف أمن إعمار', cctv: 'مراقب CCTV',
@@ -417,20 +424,27 @@ function listDocs(token, opts) {
   var ackRows = crows_('Acks'), byDoc = {};
   ackRows.forEach(function (a) { (byDoc[a.docId] = byDoc[a.docId] || []).push(a); });
   var sups = user.role === 'supervisor' ? [] : crows_('Users').filter(function (u) { return u.role === 'supervisor' && u.active === 'yes'; }).map(userObj_);
-  // تنبيهات: بلاغ خلصت مدته (٧٢ ساعة) ومحدش دخل خالص، أو دخل ومتسجلش خروج
+  // تنبيهات البلاغات:
+  //  • night  : دخل ولسه مخرجش — بيظهر كل يوم الساعة ٦ مساءً (لو الدخول كان قبلها) لحد ما يتسجل الخروج أو حد يعلّم «تمت المراجعة» لليلة دي
+  //  • stuck  : مدته خلصت (٧٢ ساعة) وكان دخل ومتسجلش خروج — وقت انتهائه
+  //  • noshow : مدته خلصت ومحدش دخل خالص — وقت انتهائه
   var alerts = [];
   if (['admin', 'entry', 'emaar', 'supervisor', 'main_gate', 'sector_gate'].indexOf(user.role) >= 0) {
     var allMoves = {}; crows_('Moves').forEach(function (m) { (allMoves[m.docId] = allMoves[m.docId] || []).push(moveOut_(m)); });
-    var since = Date.now() - ALERT_DAYS * 864e5;
+    var since = Date.now() - ALERT_DAYS * 864e5, night = nightMark_();
     crows_('Reports').forEach(function (r) {
-      var exp = new Date(r.expiresAt).getTime();
-      if (r.status !== 'open' || !(exp <= Date.now()) || exp < since) return;
+      if (r.status !== 'open') return;
+      var exp = new Date(r.expiresAt).getTime(), expired = exp <= Date.now();
+      if (expired && exp < since) return;
       var d = repAsDoc_(r);
       if (!canSee_(user, d)) return;
       if (user.role === 'sector_gate' && String(d.sector) !== sectorOfGate_(user.gate)) return;
-      var ms = allMoves[r.id] || [];
-      alerts.push({ id: r.id, kind: r.kind, sector: r.sector, unit: r.unit, details: r.details, createdAt: r.createdAt, expiresAt: r.expiresAt,
-        alert: ms.some(function (m) { return m.kind === 'in'; }) ? 'stuck' : 'noshow', moves: ms });
+      var ms = (allMoves[r.id] || []).slice().sort(function (a, b) { return a.at < b.at ? -1 : 1; });
+      var firstIn = ms.filter(function (m) { return m.kind === 'in'; })[0], kind = '';
+      if (expired) kind = firstIn ? 'stuck' : 'noshow';
+      else if (firstIn && new Date(firstIn.at).getTime() < night.at && r.alertSeen !== night.day) kind = 'night';
+      if (!kind) return;
+      alerts.push({ id: r.id, kind: r.kind, sector: r.sector, unit: r.unit, details: r.details, createdAt: r.createdAt, expiresAt: r.expiresAt, alert: kind, moves: ms });
     });
   }
   return {
@@ -594,6 +608,11 @@ function reviewReport(token, id, note) {
     var r = rows_('Reports').filter(function (x) { return x.id === id; })[0];
     if (!r || !canSee_(user, repAsDoc_(r))) throw new Error('البلاغ مش موجود.');
     if (r.status !== 'open') throw new Error('البلاغ ده اتقفل أو اتراجع بالفعل.');
+    if (new Date(r.expiresAt).getTime() > Date.now()) {   // لسه ساري: المراجعة بتخفي تنبيه الليلة دي بس، والبلاغ يفضل مفتوح
+      r.alertSeen = nightMark_().day; r.updatedAt = r.updatedAt || now_();
+      update_('Reports', r._row, r);
+      return true;
+    }
     r.status = 'reviewed'; r.closedAt = now_(); r.closedBy = user.username; r.closedByName = user.name + ' · مراجعة'; r.closeNote = clean_(note, 300);
     update_('Reports', r._row, r);
     return true;

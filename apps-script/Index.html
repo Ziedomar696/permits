@@ -491,7 +491,7 @@
       if (r.same) return;   // مفيش أي تغيير من آخر مرة
       dataVer = r.ver || ''; today = r.today; docs = r.docs;
       var newAl = (r.alerts || []).filter(function(a){ return !seen['a' + a.id + a.alert]; });
-      if (!firstLoad && newAl.length) { beep(); toast('🚨 ' + newAl.length + ' تنبيه بلاغ خلصت مدته', 5000); }
+      if (!firstLoad && newAl.length) { beep(); toast('🚨 ' + newAl.length + ' تنبيه بلاغات جديد', 5000); }
       alerts = r.alerts || []; alerts.forEach(function(a){ seen['a' + a.id + a.alert] = 1; });
       var fresh = docs.filter(isNewFor).filter(function(d){ return !seen[d.id + d.updatedAt]; });
       if (!firstLoad && fresh.length && isScoped()) { beep(); toast('وصلك ' + fresh.length + ' جديد'); }
@@ -541,24 +541,26 @@
   function renderAlerts(){
     var box = $('#alertBox');
     if (!alerts.length) { box.classList.add('hide'); box.innerHTML = ''; return; }
-    var ns = alerts.filter(function(a){ return a.alert === 'noshow'; }).length, st = alerts.length - ns;
+    var cnt = { night: 0, stuck: 0, noshow: 0 }; alerts.forEach(function(a){ cnt[a.alert]++; });
+    var LBL = { night: '🌙 دخل ولسه مخرجش (تنبيه ٦ مساءً)', stuck: '🔴 خلصت مدته · دخل ومتسجلش خروج', noshow: '🟠 خلصت مدته · محدش دخل خالص' };
     var canRev = ['admin', 'emaar', 'supervisor'].indexOf(user.role) >= 0, canOut = isGateRole() || user.role === 'supervisor' || user.role === 'admin';
     box.className = 'al';
-    box.innerHTML = '<div class="row" style="justify-content:space-between;cursor:pointer" id="alTog"><b>🚨 ' + alerts.length + ' بلاغ خلصت مدته (٧٢ ساعة) ومحتاج متابعة</b><span class="muted">' +
-      (st ? '🔴 ' + st + ' دخل ومتسجلش خروج' : '') + (st && ns ? ' · ' : '') + (ns ? '🟠 ' + ns + ' محدش دخل خالص' : '') + ' ' + (alertOpen ? '▲' : '▼') + '</span></div>' +
+    box.innerHTML = '<div class="row" style="justify-content:space-between;cursor:pointer" id="alTog"><b>🚨 ' + alerts.length + ' تنبيه بلاغات محتاج متابعة</b><span class="muted">' +
+      [cnt.night && '🌙 ' + cnt.night + ' لسه جوه', cnt.stuck && '🔴 ' + cnt.stuck + ' خلصت ومتسجلش خروج', cnt.noshow && '🟠 ' + cnt.noshow + ' خلصت ومحدش دخل'].filter(Boolean).join(' · ') + ' ' + (alertOpen ? '▲' : '▼') + '</span></div>' +
       (alertOpen ? alerts.map(function(a){
         var last = (a.moves || []).slice().sort(function(x, y){ return x.at < y.at ? 1 : -1; })[0];
-        return '<div class="it ' + a.alert + '"><b>' + (a.alert === 'stuck' ? '🔴 دخل ومتسجلش خروج' : '🟠 محدش دخل خالص') + '</b> · ' + esc(cfg.rtypes['r_' + a.kind] || '') +
+        return '<div class="it ' + a.alert + '"><b>' + LBL[a.alert] + '</b> · ' + esc(cfg.rtypes['r_' + a.kind] || '') +
           '<div class="meta">📍 <b>' + esc(secName(a.sector)) + '</b> · 🏠 <span dir="auto">' + esc(a.unit) + '</span></div>' +
-          '<div class="meta muted">اتسجل ' + fmtT(a.createdAt) + ' · خلصت ' + fmtT(a.expiresAt) + (last ? ' · آخر حركة: ' + (last.kind === 'in' ? 'دخول ' : 'خروج ') + esc(last.gate || '') + ' ' + fmtT(last.at) : '') + '</div>' +
+          '<div class="meta muted">اتسجل ' + fmtT(a.createdAt) + (a.alert === 'night' ? ' · ساري لحد ' : ' · خلصت ') + fmtT(a.expiresAt) + (last ? ' · آخر حركة: ' + (last.kind === 'in' ? 'دخول ' : 'خروج ') + esc(last.gate || '') + ' ' + fmtT(last.at) : '') + '</div>' +
           (a.details ? '<div class="meta" style="white-space:pre-wrap">' + esc(a.details) + '</div>' : '') +
-          '<div class="acts">' + (a.alert === 'stuck' && canOut ? '<button class="btn sm" data-al="out" data-id="' + a.id + '">🚪 سجّل الخروج دلوقتي</button>' : '') +
+          '<div class="acts">' + (a.alert !== 'noshow' && canOut ? '<button class="btn sm" data-al="out" data-id="' + a.id + '">🚪 سجّل الخروج دلوقتي</button>' : '') +
           (canRev ? '<button class="btn ghost sm" data-al="rev" data-id="' + a.id + '">✓ تمت المراجعة</button>' : '') + '</div></div>';
       }).join('') : '');
     $('#alTog').onclick = function(){ alertOpen = !alertOpen; renderAlerts(); };
     box.querySelectorAll('[data-al]').forEach(function(b){ b.onclick = function(){
       var id = b.dataset.id, out = b.dataset.al === 'out';
-      ask(out ? 'تسجيل خروج متأخر للبلاغ ده؟' : 'البلاغ ده اتراجع؟ هيختفي التنبيه عند الكل.', { input: 'ملاحظة (اختياري)', ok: out ? '🚪 سجّل الخروج' : '✓ تمت المراجعة' }).then(function(note){
+      var al = alerts.filter(function(x){ return x.id === id; })[0] || {};
+      ask(out ? 'تسجيل خروج للبلاغ ده؟ البلاغ هيتقفل.' : al.alert === 'night' ? 'تمت المراجعة؟ التنبيه هيختفي الليلة دي بس، والبلاغ يفضل مفتوح ويرجع ينبّه بكرة ٦ مساءً لو لسه ماخرجش.' : 'البلاغ ده اتراجع؟ هيختفي التنبيه عند الكل.', { input: 'ملاحظة (اختياري)', ok: out ? '🚪 سجّل الخروج' : '✓ تمت المراجعة' }).then(function(note){
         if (note === null) return;
         b.disabled = true;
         var p = out ? (isGateRole() ? call('recordMove', token, id, 'out') : call('closeReport', token, id, note)) : call('reviewReport', token, id, note);
