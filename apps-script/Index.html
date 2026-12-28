@@ -992,9 +992,11 @@
       '<div class="err" id="rerr2"></div><div class="row"><button class="btn" id="rok">' + (d.id ? 'حفظ التعديل' : 'إرسال البلاغ') + '</button><button class="btn ghost" id="rno">رجوع</button></div>');
     if (d.sector) $('#rs').value = d.sector;
     $('#rno').onclick = closeDialog;
-    if ($('#rmsg')) $('#rmsg').addEventListener('input', function(){   // الرسالة بتتقري وتملا الخانات لوحدها
-      var r = parseCallMsg(this.value), st = $('#rmst');
-      if (!this.value.trim()) { st.textContent = ''; return; }
+    var rmT = null;
+    if ($('#rmsg')) $('#rmsg').addEventListener('input', function(){ var el = this; clearTimeout(rmT); rmT = setTimeout(function(){ readMsg(el.value); }, 350); });
+    function readMsg(val){   // الرسالة بتتقري وتملا الخانات لوحدها (بعد ما الكتابة/اللصق يخلص)
+      var r = parseCallMsg(val), st = $('#rmst');
+      if (!val.trim()) { st.textContent = ''; return; }
       if (r.kind) $('#rk').value = r.kind;
       if (r.sector) $('#rs').value = r.sector;
       if (r.unit) $('#ru2').value = r.unit;
@@ -1004,14 +1006,17 @@
       st.textContent = (ok.length ? '✓ ' + ok.join(' · ') : '') + (r.miss.length ? (ok.length ? ' — ' : '') + '⚠️ مقدرتش أعرف: ' + r.miss.join('، ') + '. اختارها بإيدك.' : ' — راجع وابعت.');
       if (!r.sector && r.unit) call('unitSector', token, r.unit).then(function(c){ if (c.length === 1 && !$('#rs').value) { $('#rs').value = c[0]; checkUnit(r.code); } }).catch(function(){});
       else checkUnit(r.code);
-    });
+    }
     // القطاع معروف ← بندوّر على الوحدة في كشف وحدات القطاع ده، ولو مكتوبة غلط بنقترح الأقرب
+    var chkSeq = 0;
     function checkUnit(code){
+      var my = ++chkSeq;   // لو اتبعت طلب أحدث، الرد القديم يتجاهل
       var sec = $('#rs').value, box = $('#rmu');
       if (!box) { box = document.createElement('div'); box.id = 'rmu'; box.className = 'status'; $('#rmst').after(box); }
       box.innerHTML = '';
       if (!sec || !code) return;
       call('matchUnit', token, sec, code).then(function(m){
+        if (my !== chkSeq || !$('#rmu')) return;
         if (m.noUnits) { box.innerHTML = '<span class="muted">كشف الوحدات مش مرفوع للقطاع ده، فالوحدة ماتراجعتش.</span>'; return; }
         if (m.exact) { var p = parseCallMsg(m.exact); if (p.unit) $('#ru2').value = p.unit; box.className = 'status ok'; box.textContent = '✓ الوحدة موجودة في كشف وحدات ' + secName(sec) + ': ' + m.exact; return; }
         box.className = 'status warn';
