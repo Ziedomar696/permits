@@ -569,6 +569,10 @@ function saveReport(token, d) {
       update_('Reports', r._row, r);
       return { id: r.id };
     }
+    // منع التكرار: نفس الوحدة ونفس نص البلاغ اتسجلوا في آخر ٧٢ ساعة (ومش ملغي) ← رفض
+    var key = norm_(unit) + '|' + norm_(details), since = new Date(Date.now() - REPORT_HOURS * 3600 * 1000).toISOString();
+    var dup = rows_('Reports').filter(function (x) { return x.status !== 'cancelled' && x.createdAt >= since && norm_(x.unit) + '|' + norm_(x.details) === key; })[0];
+    if (dup) throw new Error('البلاغ ده متسجل قبل كده بواسطة ' + (dup.createdByName || '—') + ' يوم ' + Utilities.formatDate(new Date(dup.createdAt), TZ, 'dd/MM HH:mm') + '، ومش هيتسجل تاني.');
     var at = now_();
     var o = { id: 'R' + Utilities.getUuid().slice(0, 7), createdAt: at, updatedAt: at, createdBy: user.username, createdByName: user.name,
       kind: d.kind, sector: String(d.sector), unit: unit, details: details, status: 'open',
