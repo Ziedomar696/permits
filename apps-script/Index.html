@@ -420,6 +420,8 @@
     $('#who').textContent = user.name + ' · ' + user.roleName;
     buildNav(); buildSelects(); go('list'); refresh();
     clearInterval(pollT); pollT = setInterval(refresh, 30000);
+    // أول ما الشاشة تتفتح أو حد يرجع للبرنامج: يجيب الجديد على طول (من غير ما يستنى الـ 30 ثانية)
+    if (!window._visHook) { window._visHook = 1; document.addEventListener('visibilitychange', function(){ if (!document.hidden && token) refresh(); }); window.addEventListener('focus', function(){ if (token) refresh(); }); }
   }
   $('#lbtn').onclick = function(){
     var b = this; b.disabled = true; $('#lerr').textContent = '';
