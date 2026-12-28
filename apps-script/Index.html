@@ -939,15 +939,16 @@
     // أي جزء إنجليزي بيبدأ بـ «Marassi» أو باسم مكان معروف (Faya / Altea / Verona P1 …) وبعده كود الوحدة
     var segs = [], re = /[A-Za-z][A-Za-z0-9\-\s]*[A-Za-z0-9]/g, x;
     while ((x = re.exec(t))) {   // جزء فيه أكتر من «Marassi …» ورا بعض بيتقسم
-      var parts = x[0].split(/\s+(?=marassi\s+(?!bay\b))/i), off = 0;   // «Marassi Marassi Bay …» وحدة واحدة مش اتنين
+      var parts = x[0].split(/\s+(?=mar+a+s+[iy]e?\s+(?!bay\b))/i), off = 0;   // «Marassi Marassi Bay …» وحدة واحدة مش اتنين
       parts.forEach(function(pt){ var at = x[0].indexOf(pt, off); segs.push({ txt: pt, at: x.index + at }); off = at + pt.length; });
     }
     var found = [], body = t;
     segs.forEach(function(sg){
-      var had = /^\s*marassi\s+/i.test(sg.txt), r = sg.txt.replace(/^\s*marassi\s+/i, '').trim(), c = null;
+      var MR = /^\s*mar+a+s+[iy]e?\s+/i;   // «Marassi» حتى لو مكتوبة غلط: Marasi / Maraasi / Marassy …
+      var had = MR.test(sg.txt), r = sg.txt.replace(MR, '').trim(), c = null;
       var findC = function(str){ var low = str.toLowerCase(); return COMMUNITIES.filter(function(c){ var k = c[0].toLowerCase(); return low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length)); })[0]; };
       c = findC(r);
-      if (!c && had && findC(sg.txt.trim())) { r = sg.txt.trim(); c = findC(r); had = false; }   // «Marassi Bay V-V-40» من غير Marassi الأولانية
+      if (!c && had && findC(sg.txt.trim().replace(MR, 'Marassi '))) { r = sg.txt.trim().replace(MR, 'Marassi '); c = findC(r); had = false; }   // «Marassi Bay V-V-40» من غير Marassi الأولانية
       if (!(c && (had || /\d/.test(r.slice(c[0].length)))) && !had) return;   // مش وحدة
       var u = { unit: r.trim(), sector: '', code: 'Marassi ' + r.trim(), loc: '' };
       if (!had && /^marassi bay/i.test(r)) u.code = 'Marassi ' + r;
@@ -1001,8 +1002,8 @@
       var r = parseCallMsg(val), st = $('#rmst');
       if (!val.trim()) { st.textContent = ''; return; }
       if (r.kind) $('#rk').value = r.kind;
-      if (r.sector) $('#rs').value = r.sector;
-      if (r.unit) $('#ru2').value = r.unit;
+      $('#rs').value = r.sector || '';   // رسالة جديدة: اللي اتقرا منها بس (مفيش قيم فاضلة من رسالة قبلها)
+      $('#ru2').value = r.unit || '';
       $('#rd').value = r.details;
       var ok = [r.unit && 'الوحدة: ' + r.unit, r.sector && 'القطاع: ' + secName(r.sector), r.kind && 'النوع: ' + cfg.rtypes['r_' + r.kind]].filter(Boolean);
       st.className = 'status ' + (r.miss.length ? 'warn' : 'ok');
