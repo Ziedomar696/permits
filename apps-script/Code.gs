@@ -48,6 +48,7 @@ var TYPES = {
   facility: 'تصريح عمل مؤقت - المرافق',
   delegation: 'تفويض',
   retail: 'تصريح محلات',
+  notice: 'إخطار جهة',   // إخطارات الجهات اللي بتيجي على الإيميل (قايمة أسماء وأرقام قومية وعربيات)
   other: 'أخرى'
 };
 
@@ -371,8 +372,15 @@ function config_() {
 }
 
 // ===== المستندات =====
+// قطاع «All Marassi»: المستند بتاعه بيوصل لكل القطاعات والبوابات
+var _allSec = null;
+function isAllSector_(id) {
+  if (_allSec === null) { _allSec = {}; crows_('Sectors').forEach(function (s) { if (/^all\s*marassi$/i.test(String(s.name).trim())) _allSec[s.id] = 1; }); }
+  return !!_allSec[String(id)];
+}
 function canSee_(user, doc) {
   if (!scoped_(user.role)) return true;
+  if (isAllSector_(doc.sector)) return true;
   return user.sectors.indexOf('*') >= 0 || user.sectors.indexOf(String(doc.sector)) >= 0;
 }
 
@@ -492,8 +500,8 @@ function saveDoc(token, d) {
       type: d.type, refNo: clean_(d.refNo, 60), sector: String(d.sector), unit: clean_(d.unit, 120),
       party: clean_(d.party, 150), contact: clean_(d.contact, 60), from: d.from, to: d.to,
       title: clean_(d.title, 200), description: clean_(d.description, 1500), labor: clean_(d.labor, 10),
-      people: JSON.stringify(cleanList_(d.people, ['name', 'nid', 'phone', 'role'], 40)),
-      vehicles: JSON.stringify(cleanList_(d.vehicles, ['plate', 'model', 'color', 'owner'], 15)),
+      people: JSON.stringify(cleanList_(d.people, ['name', 'nid', 'phone', 'role'], d.type === 'notice' ? 400 : 40)),
+      vehicles: JSON.stringify(cleanList_(d.vehicles, ['plate', 'model', 'color', 'owner'], d.type === 'notice' ? 200 : 15)),
       fileId: clean_(d.fileId, 120), fileName: clean_(d.fileName, 150), fileMime: clean_(d.fileMime, 60),
       notes: clean_(d.notes, 500), updatedAt: now_(),
       workHours: clean_(d.workHours, 40), gates: (Array.isArray(d.gates) ? d.gates : String(d.gates || '').split(',')).map(function (g) { return clean_(g, 60); }).filter(String).slice(0, 20).join(', ')
@@ -725,10 +733,10 @@ function gateSees_(user, d) {
   var day = today_();
   if (d.isReport) {   // البلاغ: مفتوح ولسه ماعداش ٧٢ ساعة، وبيظهر على كل البوابات الخارجية وبوابات قطاعه
     if (d.status !== 'open' || new Date(d.expiresAt).getTime() <= Date.now()) return false;
-    if (user.role === 'sector_gate') return String(d.sector) === sectorOfGate_(user.gate);
+    if (user.role === 'sector_gate') return String(d.sector) === sectorOfGate_(user.gate) || isAllSector_(d.sector);
     if (!d.gates) return true;
   } else if (d.status === 'cancelled' || d.from > day || d.to < day) return false;
-  if (user.role === 'sector_gate' && String(d.sector) !== sectorOfGate_(user.gate)) return false;
+  if (user.role === 'sector_gate' && String(d.sector) !== sectorOfGate_(user.gate) && !isAllSector_(d.sector)) return false;
   var list = String(d.gates || sectorGatesOf_(d.sector)).split(',').map(function (g) { return g.trim(); }).filter(String);
   if (!list.length) return true;
   if (user.role === 'main_gate') return list.indexOf(user.gate) >= 0 || !list.some(function (g) { return MAIN_GATES.indexOf(g) >= 0; });
@@ -1034,7 +1042,7 @@ function saveSector(token, d) {
   return withLock_(function () {
     var list = rows_('Sectors'), s = d.id ? list.filter(function (x) { return x.id === d.id; })[0] : null;
     if (!s) s = { id: 's' + Utilities.getUuid().slice(0, 5) };
-    s.name = clean_(d.name, 80); s.kind = d.kind === 'تجاري' ? 'تجاري' : 'سكني'; s.keywords = clean_(d.keywords, 300);
+    s.name = clean_(d.name, 80); s.kind = ['تجاري', 'عام'].indexOf(d.kind) >= 0 ? d.kind : 'سكني'; s.keywords = clean_(d.keywords, 300);
     // البوابات المسموحة للعمالة في القطاع ده (خارجية + داخلية)
     var allowed = MAIN_GATES.concat(gateMap_()[s.id] || []);
     s.gates = (Array.isArray(d.gates) ? d.gates : []).filter(function (g) { return allowed.indexOf(g) >= 0; }).join(', ');
