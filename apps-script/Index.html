@@ -329,7 +329,7 @@
     if (user.role === 'cctv') return s === 'on' && !(snapToday(d, 'in') && snapToday(d, 'out'));
     if (user.role === 'main_gate') { var tm = track(d, today); return !!tm.mi && !tm.mo; }
     if (user.role === 'sector_gate') { var ts = track(d, today); return !!ts.mi && !ts.si && !ts.mo; }
-    return user.role === 'supervisor' ? !d.acked : (d.pending || []).length > 0;
+    return false;   // زرار «تم الاطلاع» اتلغى: مفيش «جديد» للمشرف والإدارة
   }
   function beep(){
     try {
@@ -496,9 +496,10 @@
       var newAl = (r.alerts || []).filter(function(a){ return !seen['a' + a.id + a.alert]; });
       if (!firstLoad && newAl.length) { beep(); toast('🚨 ' + newAl.length + ' تنبيه بلاغات جديد', 5000); }
       alerts = r.alerts || []; alerts.forEach(function(a){ seen['a' + a.id + a.alert] = 1; });
-      var fresh = docs.filter(isNewFor).filter(function(d){ return !seen[d.id + d.updatedAt]; });
+      // جديد وصل (تصريح / تفويض / بلاغ ساري أو قادم لسه ماشوفناهوش) ← صوت للمشرف و CCTV
+      var fresh = docs.filter(function(d){ var s0 = status(d)[0]; return (s0 === 'on' || s0 === 'soon') && !seen['d' + d.id]; });
       if (!firstLoad && fresh.length && isScoped()) { beep(); toast('وصلك ' + fresh.length + ' جديد'); }
-      fresh.forEach(function(d){ seen[d.id + d.updatedAt] = 1; });
+      fresh.forEach(function(d){ seen['d' + d.id] = 1; });
       // البوابات: بلاغ كول سنتر جديد ← صوت وتنبيه
       var newRep = docs.filter(function(d){ return d.isReport && status(d)[0] === 'on' && !seen['r' + d.id]; });
       if (!firstLoad && newRep.length && isGateRole()) { beep(); toast('📞 وصل ' + newRep.length + ' بلاغ جديد من الكول سنتر', 5000); }
@@ -605,6 +606,8 @@
     var cs = group === 'reports' ? [['new', newLbl], ['active', 'مفتوح'], ['old', 'مقفول / خلصت مدته'], ['all', 'الكل']]
       : [['new', newLbl], ['active', 'ساري'], ['soon', 'قادم'], ['old', 'منتهي / ملغي'], ['all', 'الكل']];
     if (group === 'reports' && chip === 'soon') chip = 'active';
+    var noNew = ['admin', 'entry', 'emaar', 'supervisor'].indexOf(user.role) >= 0;   // من غير زرار الاطلاع
+    if (noNew) { cs = cs.filter(function(c){ return c[0] !== 'new'; }); if (chip === 'new') chip = 'active'; }
     $('#chips').innerHTML = cs.map(function(c){
       return '<button class="chip' + (chip === c[0] ? ' on' : '') + '" data-c="' + c[0] + '">' + c[1] +
         (c[0] === 'new' && counts.new ? '<b>' + counts.new + '</b>' : ' (' + counts[c[0]] + ')') +
@@ -671,18 +674,11 @@
       '<div class="det hide" id="det-' + d.id + '"></div><div class="acts">' +
       (d.fileId ? '<button class="btn sec sm" data-a="file" data-id="' + d.id + '">📎 المرفق</button>' : '') +
       '<button class="btn ghost sm" data-a="det" data-id="' + d.id + '">التفاصيل</button>';
-    if (user.role === 'supervisor' && !d.acked && d.status !== 'cancelled') h += '<button class="btn okb sm" data-a="ack" data-id="' + d.id + '">✓ تم الاطلاع</button>';
-    if (user.role === 'supervisor' && d.acked) h += '<span class="muted" style="align-self:center">✓ اطّلعت عليه</span>';
     if (d.isReport) {
       if ((user.role === 'supervisor' || user.role === 'admin') && st[0] === 'on') h += '<button class="btn sm" data-a="rclose" data-id="' + d.id + '">🚪 خرج · قفل البلاغ</button>';
       if (canReport() && st[0] === 'on') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
     } else if (canEdit() && d.status !== 'cancelled') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
     h += '</div>';
-    if (['admin', 'entry', 'emaar'].indexOf(user.role) >= 0 && d.status !== 'cancelled' && (st[0] === 'on' || st[0] === 'soon' || st[0] === 'done' || (d.acks || []).length)) {
-      var a = (d.acks || []).map(function(x){ return esc(x.name); }), p = (d.pending || []).map(esc);
-      h += '<div class="ackline">' + (a.length ? '✓ اطّلع: ' + a.join('، ') : '') + (a.length && p.length ? ' · ' : '') +
-        (p.length ? '<span class="p">⏳ بانتظار اطّلاع: ' + p.join('، ') + '</span>' : '') + (!a.length && !p.length ? '⚠️ مفيش مشرف متسجل على القطاع ده' : '') + '</div>';
-    }
     return h + '</div>';
   }
 
@@ -1363,7 +1359,6 @@
       '<div class="tile"><div class="n num">' + inP.length + '</div><div class="l">مستندات في الفترة</div></div>' +
       '<div class="tile"><div class="n num">' + activeNow.length + '</div><div class="l">ساري النهارده</div></div>' +
       '<div class="tile' + (soon.length ? ' warn' : '') + '"><div class="n num">' + soon.length + '</div><div class="l">⏰ بينتهي خلال ٣ أيام</div></div>' +
-      '<div class="tile' + (pendingDocs.length ? ' warn' : '') + '"><div class="n num">' + pendingDocs.length + '</div><div class="l">⏳ بانتظار الاطّلاع</div></div>' +
       '<div class="tile"><div class="n num">' + cancelled + '</div><div class="l">اتلغى في الفترة</div></div></div>';
 
     // على مدار الوقت
@@ -1393,22 +1388,7 @@
     h += '<div class="charts"><div class="box"><div class="ch-t">حسب النوع</div><div class="ch-s">في الفترة</div>' + (byType.length ? hbars(byType, inP.length) : '<p class="muted">—</p>') + '</div>' +
       '<div class="box"><div class="ch-t">حسب القطاع</div><div class="ch-s">في الفترة</div>' + (bySec.length ? hbars(bySec, inP.length) : '<p class="muted">—</p>') + '</div></div>';
 
-    // المشرفين
-    var supRows = rep.supervisors.map(function(s){
-      var mine = inP.filter(function(d){ return d.status !== 'cancelled' && !d.imp && supsFor(d).some(function(x){ return x.username === s.username; }); });
-      var done = 0, hrs = [];
-      mine.forEach(function(d){
-        var a = d.acks.filter(function(x){ return x.u === s.username && x.at >= d.updatedAt; }).sort(function(p, q){ return p.at < q.at ? -1 : 1; })[0];
-        if (a) { done++; hrs.push((Date.parse(a.at) - Date.parse(d.updatedAt)) / 36e5); }
-      });
-      var avg = hrs.length ? hrs.reduce(function(p, q){ return p + q; }, 0) / hrs.length : null;
-      return [s.name, mine.length, done, mine.length - done, avg];
-    }).sort(function(a, b){ return b[3] - a[3]; });
     function dur(hh){ if (hh == null) return '—'; if (hh < 1) return Math.max(1, Math.round(hh * 60)) + ' دقيقة'; if (hh < 48) return Math.round(hh) + ' ساعة'; return Math.round(hh / 24) + ' يوم'; }
-    h += '<div class="box" style="margin-top:12px"><div class="ch-t">اطّلاع المشرفين</div><div class="ch-s">المستندات اللي وصلت كل مشرف في الفترة (من غير الداتا القديمة المستوردة)</div>' +
-      (supRows.length ? '<table><tr><th>المشرف</th><th>وصله</th><th>اطّلع</th><th>لسه</th><th>متوسط وقت الاطلاع</th></tr>' + supRows.map(function(r){
-        return '<tr><td>' + esc(r[0]) + '</td><td class="num">' + r[1] + '</td><td class="num">' + r[2] + '</td><td class="num"' + (r[3] ? ' style="color:var(--warn);font-weight:700"' : '') + '>' + r[3] + '</td><td>' + dur(r[4]) + '</td></tr>';
-      }).join('') + '</table>' : '<p class="muted">مفيش حسابات مشرفين لسه.</p>') + '</div>';
 
     // الالتزام بمواعيد العمل (من حركة البوابات)
     var vio = [], tracked = 0, okDays = 0;
