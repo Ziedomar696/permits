@@ -1783,14 +1783,30 @@
     var f = this.files[0], inp = this, st = $('#unitsSt'); if (!f) return;
     st.dataset.busy = '1'; st.className = 'status'; st.textContent = '⏳ بيقرا الكشف...';
     f.arrayBuffer().then(readXlsx).then(function(sheets){
-      var rows = [], used = [], skipped = [];
-      sheets.forEach(function(sh){
-        var sid = tabSector(sh.name);
-        if (!sid) { if (!/summary|sheet|marassi/i.test(sh.name)) skipped.push(sh.name); return; }
-        var n = 0;
-        sh.rows.forEach(function(r){ (r || []).forEach(function(v){ if (typeof v === 'string' && /^Marassi\s/i.test(v.trim())) { rows.push([v.trim(), sid]); n++; } }); });
-        if (n) used.push(secName(sid) + ' (' + n + ')');
+      var rows = [], used = [], skipped = [], have = {};
+      // ١) شيت «All Marassi» (كود الوحدة + الـ Community): كل وحدة بتتربط بقطاعها من الـ Community نفسها
+      //    (ده بيفصل Safi Sands 1 عن Safi Sands 2، وأي قطاع مدموج)
+      var allSh = sheets.filter(function(sh){ return /^all\s*marassi$/i.test(sh.name.trim()); })[0], cnt = {};
+      if (allSh) allSh.rows.forEach(function(r){
+        var code = r && typeof r[0] === 'string' ? r[0].trim() : '', com = r && r[1] != null ? String(r[1]).trim() : '';
+        if (!/^Marassi\s/i.test(code) || !com) return;
+        var c = null;
+        [com.toLowerCase(), com.replace(/^marassi\s+/i, '').toLowerCase()].some(function(low){   // «Marassi Bay» بالاسم كامل، و«Marassi Altea» من غير Marassi
+          c = low === 'safi sands' ? ['Safi Sands', 'Safi Sands 1', 'Safi Sands 1'] : COMMUNITIES.filter(function(c){ var k = c[0].toLowerCase(); return low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length)); })[0];
+          return !!c;
+        });
+        var sec = c && cfg.sectors.filter(function(x){ return impNorm(x.name) === impNorm(c[2]); })[0];
+        if (!sec) return;
+        rows.push([code, String(sec.id)]); have[impNorm(code)] = 1; cnt[sec.id] = (cnt[sec.id] || 0) + 1;
       });
+      // ٢) شيتات القطاعات: أي وحدة مش موجودة في All Marassi بتاخد قطاع الشيت بتاعها
+      sheets.forEach(function(sh){
+        if (sh === allSh) return;
+        var sid = tabSector(sh.name);
+        if (!sid) { if (!/summary|sheet|marassi|ملخص/i.test(sh.name) && !(allSh && /^safi sands$/i.test(sh.name.trim()))) skipped.push(sh.name); return; }
+        sh.rows.forEach(function(r){ (r || []).forEach(function(v){ if (typeof v === 'string' && /^Marassi\s/i.test(v.trim()) && !have[impNorm(v.trim())]) { rows.push([v.trim(), sid]); have[impNorm(v.trim())] = 1; cnt[sid] = (cnt[sid] || 0) + 1; } }); });
+      });
+      Object.keys(cnt).forEach(function(k){ used.push(secName(k) + ' (' + cnt[k] + ')'); });
       if (!rows.length) throw new Error('ملقتش وحدات في الملف. لازم يبقى فيه شيت لكل قطاع باسمه والوحدات مكتوبة «Marassi …».');
       var i = 0, CH = 2500;
       st.textContent = '⏳ بيحفظ ' + rows.length + ' وحدة...';
