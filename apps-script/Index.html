@@ -942,25 +942,29 @@
     // الوحدة ممكن تبقى في أي مكان في الرسالة (أولها أو آخرها أو في النص):
     // أي جزء إنجليزي بيبدأ بـ «Marassi» أو باسم مكان معروف (Faya / Altea / Verona P1 …) وبعده كود الوحدة
     var segs = [], re = /[A-Za-z][A-Za-z0-9\-\s]*[A-Za-z0-9]/g, x;
-    while ((x = re.exec(t))) segs.push({ txt: x[0], at: x.index });
-    var hit = null, seg = null, rest = '';
-    segs.some(function(sg){
+    while ((x = re.exec(t))) {   // جزء فيه أكتر من «Marassi …» ورا بعض بيتقسم
+      var parts = x[0].split(/\s+(?=marassi\s)/i), off = 0;
+      parts.forEach(function(pt){ var at = x[0].indexOf(pt, off); segs.push({ txt: pt, at: x.index + at }); off = at + pt.length; });
+    }
+    var found = [], body = t;
+    segs.forEach(function(sg){
       var r = sg.txt.replace(/^\s*marassi\s+/i, ''), low = r.toLowerCase(), had = /^\s*marassi\s+/i.test(sg.txt);
       var c = COMMUNITIES.filter(function(c){ var k = c[0].toLowerCase(); return low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length)); })[0];
-      if (c && (had || /\d/.test(r.slice(c[0].length)))) { hit = c; seg = sg; rest = r; return true; }
-      if (had && !seg) { seg = sg; rest = r; }   // «Marassi …» بس المكان مش معروف
-      return false;
+      if (!(c && (had || /\d/.test(r.slice(c[0].length)))) && !had) return;   // مش وحدة
+      var u = { unit: r.trim(), sector: '', code: 'Marassi ' + r.trim(), loc: '' };
+      if (c) {
+        var code = r.slice(c[0].length).replace(/^[\s\-]+/, '').replace(/^P\d+\s+/i, '').trim();
+        u.loc = c[1]; u.unit = c[1] + (code ? ' · ' + code : '');
+        var s = cfg.sectors.filter(function(x){ return impNorm(x.name) === impNorm(c[2]); })[0];
+        if (s) u.sector = String(s.id);
+      }
+      if (!found.some(function(f){ return impNorm(f.code) === impNorm(u.code); })) found.push(u);
+      body = body.split(sg.txt).join(' ');
     });
-    var body = t;
-    if (seg) {
-      if (hit) {
-        var code = rest.slice(hit[0].length).replace(/^[\s\-]+/, '').replace(/^P\d+\s+/i, '').trim();
-        out.loc = hit[1]; out.unit = hit[1] + (code ? ' · ' + code : '');
-        var s = cfg.sectors.filter(function(x){ return impNorm(x.name) === impNorm(hit[2]); })[0];
-        if (s) out.sector = String(s.id);
-      } else out.unit = rest.trim();
-      out.code = 'Marassi ' + rest.trim();
-      body = (t.slice(0, seg.at) + t.slice(seg.at + seg.txt.length)).replace(/^[\s\/\-:،,]+|[\s\/\-:،,]+$/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    out.units = found;   // كل الوحدات اللي في الرسالة
+    if (found.length) {
+      out.unit = found[0].unit; out.sector = found[0].sector; out.code = found[0].code; out.loc = found[0].loc;
+      body = body.replace(/[ \t]+/g, ' ').replace(/^[\s\/\-:،,و]+|[\s\/\-:،,و]+$/g, '').replace(/\n{3,}/g, '\n\n').trim();
     }
     out.details = body || t;
     var txt = out.details;
@@ -1004,8 +1008,30 @@
       var ok = [r.unit && 'الوحدة: ' + r.unit, r.sector && 'القطاع: ' + secName(r.sector), r.kind && 'النوع: ' + cfg.rtypes['r_' + r.kind]].filter(Boolean);
       st.className = 'status ' + (r.miss.length ? 'warn' : 'ok');
       st.textContent = (ok.length ? '✓ ' + ok.join(' · ') : '') + (r.miss.length ? (ok.length ? ' — ' : '') + '⚠️ مقدرتش أعرف: ' + r.miss.join('، ') + '. اختارها بإيدك.' : ' — راجع وابعت.');
+      multi = (r.units || []).length > 1 ? r.units : null;
+      drawMulti();
+      if (multi) return;
       if (!r.sector && r.unit) call('unitSector', token, r.unit).then(function(c){ if (c.length === 1 && !$('#rs').value) { $('#rs').value = c[0]; checkUnit(r.code); } }).catch(function(){});
       else checkUnit(r.code);
+    }
+    // الرسالة فيها أكتر من وحدة ← بلاغ منفصل لكل وحدة (كل واحد بيروح لقطاعه وبواباته ويتقفل لوحده)
+    var multi = null;
+    function drawMulti(){
+      var box = $('#rmulti');
+      if (!box) { box = document.createElement('div'); box.id = 'rmulti'; $('#rmst').after(box); }
+      var one = !multi;
+      ['#ru2', '#rs'].forEach(function(k){ $(k).closest('label').classList.toggle('hide', !one); });
+      if ($('#rmu')) $('#rmu').classList.toggle('hide', !one);
+      if (one) { box.innerHTML = ''; return; }
+      box.innerHTML = '<div class="box" style="margin:6px 0;padding:10px"><b>📍 الرسالة فيها ' + multi.length + ' وحدات — هيتعمل بلاغ منفصل لكل وحدة:</b>' +
+        multi.map(function(u, i){ return '<label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:400;margin-top:6px"><input type="checkbox" data-mu="' + i + '" checked style="width:auto;margin:0">' +
+          '<span><b dir="auto">' + esc(u.unit) + '</b> · ' + (u.sector ? esc(secName(u.sector)) : '<span style="color:var(--bad)">القطاع مش معروف</span>') + ' <span class="muted" id="mu' + i + '"></span></span></label>'; }).join('') + '</div>';
+      multi.forEach(function(u, i){
+        if (!u.sector) return;
+        call('matchUnit', token, u.sector, u.code).then(function(m){ var el = $('#mu' + i); if (!el) return;
+          el.textContent = m.noUnits ? '' : m.exact ? '✓ في الكشف' : '⚠️ مش في الكشف';
+          if (m.exact) { var pp = parseCallMsg(m.exact); if (pp.unit) u.unit = pp.unit; } }).catch(function(){});
+      });
     }
     // القطاع معروف ← بندوّر على الوحدة في كشف وحدات القطاع ده، ولو مكتوبة غلط بنقترح الأقرب
     var chkSeq = 0;
@@ -1032,6 +1058,25 @@
     $('#rok').onclick = function(){
       var b = this, f = $('#rf').files[0], body = { id: d.id, kind: $('#rk').value, sector: $('#rs').value, unit: $('#ru2').value, details: $('#rd').value };
       $('#rerr2').textContent = '';
+      if (multi && !d.id) {   // بلاغ لكل وحدة مختارة
+        var pick = multi.filter(function(u, i){ var c = document.querySelector('[data-mu="' + i + '"]'); return c && c.checked; });
+        if (!pick.length) { $('#rerr2').textContent = 'اختار وحدة واحدة على الأقل.'; return; }
+        if (pick.some(function(u){ return !u.sector; })) { $('#rerr2').textContent = 'فيه وحدة القطاع بتاعها مش معروف. شيل العلامة من عليها أو سجّلها لوحدها.'; return; }
+        b.disabled = true;
+        var upM = f ? (/pdf/i.test(f.type) ? Promise.resolve(f) : shrink(f)).then(function(bl){ return toB64(bl).then(function(x){ return call('uploadAttach', token, x, /pdf/i.test(f.type) ? 'application/pdf' : 'image/jpeg', f.name); }); }) : Promise.resolve(null);
+        var okN = 0, errs = [];
+        upM.then(function(a){
+          return pick.reduce(function(ch, u){ return ch.then(function(){
+            var bd = { kind: body.kind, sector: u.sector, unit: u.unit, details: body.details };
+            if (a) { bd.fileId = a.fileId; bd.fileName = a.fileName; bd.fileMime = a.fileMime; }
+            return call('saveReport', token, bd).then(function(){ okN++; }).catch(function(e){ errs.push(u.unit + ': ' + e.message); });
+          }); }, Promise.resolve());
+        }).then(function(){
+          if (okN) { toast('اتبعت ' + okN + ' بلاغ' + (errs.length ? ' · ' + errs.length + ' اترفض' : ''), 4000); chip = 'active'; refresh(); }
+          if (errs.length) { b.disabled = false; $('#rerr2').textContent = errs.join(' — '); } else closeDialog();
+        }).catch(function(e){ b.disabled = false; $('#rerr2').textContent = e.message; });
+        return;
+      }
       if (!body.sector) { $('#rerr2').textContent = 'اختار القطاع.'; return; }
       b.disabled = true;
       var up = f ? (/pdf/i.test(f.type) ? Promise.resolve(f) : shrink(f)).then(function(bl){ return toB64(bl).then(function(x){ return call('uploadAttach', token, x, /pdf/i.test(f.type) ? 'application/pdf' : 'image/jpeg', f.name); }); }) : Promise.resolve(null);
