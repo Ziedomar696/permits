@@ -728,12 +728,12 @@
     if (a === 'move') {
       var tt = track(d, today), main = user.role === 'main_gate', k = btn.dataset.k;
       var dup = k === 'in' ? (main ? tt.mi && !tt.mo : tt.si && !tt.so) : (main ? tt.mo : tt.so);
-      var go = function(){
+      var doMove = function(){
         btn.disabled = true;
         call('recordMove', token, d.id, k).then(function(m){ d.moves = (d.moves || []).concat([m]); if (m.closed) { d.status = 'closed'; d.closedAt = m.at; d.closedByName = m.byName; refresh(); } renderList(); toast('اتسجل ' + (k === 'in' ? (main ? 'الدخول' : 'الوصول للقطاع') : 'الخروج') + ' ' + hm(m.at)); })
           .catch(function(e){ btn.disabled = false; toast(e.message); });
       };
-      if (dup) ask('متسجل قبل كده النهارده. تسجّل تاني؟', { ok: 'أيوه سجّل' }).then(function(r){ if (r) go(); }); else go();
+      if (dup) ask('متسجل قبل كده النهارده. تسجّل تاني؟', { ok: 'أيوه سجّل' }).then(function(r){ if (r) doMove(); }); else doMove();
     }
     if (a === 'shoot') { shootFor = { d: d, kind: btn.dataset.k, btn: btn }; $('#snapFile').click(); }
     if (a === 'ack') {
