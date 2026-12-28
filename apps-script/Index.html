@@ -943,15 +943,18 @@
     // أي جزء إنجليزي بيبدأ بـ «Marassi» أو باسم مكان معروف (Faya / Altea / Verona P1 …) وبعده كود الوحدة
     var segs = [], re = /[A-Za-z][A-Za-z0-9\-\s]*[A-Za-z0-9]/g, x;
     while ((x = re.exec(t))) {   // جزء فيه أكتر من «Marassi …» ورا بعض بيتقسم
-      var parts = x[0].split(/\s+(?=marassi\s)/i), off = 0;
+      var parts = x[0].split(/\s+(?=marassi\s+(?!bay\b))/i), off = 0;   // «Marassi Marassi Bay …» وحدة واحدة مش اتنين
       parts.forEach(function(pt){ var at = x[0].indexOf(pt, off); segs.push({ txt: pt, at: x.index + at }); off = at + pt.length; });
     }
     var found = [], body = t;
     segs.forEach(function(sg){
-      var r = sg.txt.replace(/^\s*marassi\s+/i, ''), low = r.toLowerCase(), had = /^\s*marassi\s+/i.test(sg.txt);
-      var c = COMMUNITIES.filter(function(c){ var k = c[0].toLowerCase(); return low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length)); })[0];
+      var had = /^\s*marassi\s+/i.test(sg.txt), r = sg.txt.replace(/^\s*marassi\s+/i, '').trim(), c = null;
+      var findC = function(str){ var low = str.toLowerCase(); return COMMUNITIES.filter(function(c){ var k = c[0].toLowerCase(); return low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length)); })[0]; };
+      c = findC(r);
+      if (!c && had && findC(sg.txt.trim())) { r = sg.txt.trim(); c = findC(r); had = false; }   // «Marassi Bay V-V-40» من غير Marassi الأولانية
       if (!(c && (had || /\d/.test(r.slice(c[0].length)))) && !had) return;   // مش وحدة
       var u = { unit: r.trim(), sector: '', code: 'Marassi ' + r.trim(), loc: '' };
+      if (!had && /^marassi bay/i.test(r)) u.code = 'Marassi ' + r;
       if (c) {
         var code = r.slice(c[0].length).replace(/^[\s\-]+/, '').replace(/^P\d+\s+/i, '').trim();
         u.loc = c[1]; u.unit = c[1] + (code ? ' · ' + code : '');
