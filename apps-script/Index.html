@@ -740,21 +740,30 @@
     ['visitor', /مالك|زا[ئي]ر|ضيف|ضيوف|اخت|أخت|اخو|أخو|والد|قريب|بالدخول|دخول|يدخل/]
   ];
   function parseCallMsg(text){
-    var t = String(text || '').replace(/[‎‏]/g, '').trim(), out = { unit: '', sector: '', kind: '', details: '', loc: '', miss: [] };
+    var t = String(text || '').replace(/[\u200e\u200f]/g, '').trim(), out = { unit: '', sector: '', kind: '', details: '', loc: '', code: '', miss: [] };
     if (!t) return out;
-    var lines = t.split(/\n/).map(function(l){ return l.trim(); }), first = lines.filter(String)[0] || '';
-    var m = first.match(/marassi\s+(.+?)(?:\s+\/\s+|\s*\/\s*$|$)/i), body = t;
-    if (m) {
-      var rest = m[1].trim(), low = rest.toLowerCase(), hit = null;
-      COMMUNITIES.forEach(function(c){ var k = c[0].toLowerCase(); if (!hit && low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length))) hit = c; });
+    // الوحدة ممكن تبقى في أي مكان في الرسالة (أولها أو آخرها أو في النص):
+    // أي جزء إنجليزي بيبدأ بـ «Marassi» أو باسم مكان معروف (Faya / Altea / Verona P1 …) وبعده كود الوحدة
+    var segs = [], re = /[A-Za-z][A-Za-z0-9\-\s]*[A-Za-z0-9]/g, x;
+    while ((x = re.exec(t))) segs.push({ txt: x[0], at: x.index });
+    var hit = null, seg = null, rest = '';
+    segs.some(function(sg){
+      var r = sg.txt.replace(/^\s*marassi\s+/i, ''), low = r.toLowerCase(), had = /^\s*marassi\s+/i.test(sg.txt);
+      var c = COMMUNITIES.filter(function(c){ var k = c[0].toLowerCase(); return low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length)); })[0];
+      if (c && (had || /\d/.test(r.slice(c[0].length)))) { hit = c; seg = sg; rest = r; return true; }
+      if (had && !seg) { seg = sg; rest = r; }   // «Marassi …» بس المكان مش معروف
+      return false;
+    });
+    var body = t;
+    if (seg) {
       if (hit) {
-        var code = rest.slice(hit[0].length).replace(/^[\s\-]+/, '').replace(/^P\d+\s+/i, '');
-        out.loc = hit[1]; out.unit = hit[1] + ' · ' + code; out.code = 'Marassi ' + rest;
+        var code = rest.slice(hit[0].length).replace(/^[\s\-]+/, '').replace(/^P\d+\s+/i, '').trim();
+        out.loc = hit[1]; out.unit = hit[1] + (code ? ' · ' + code : '');
         var s = cfg.sectors.filter(function(x){ return impNorm(x.name) === impNorm(hit[2]); })[0];
         if (s) out.sector = String(s.id);
-      } else { out.unit = rest; out.code = 'Marassi ' + rest; }
-      var after = first.slice(first.indexOf(m[0]) + m[0].length).replace(/^[\s\/]+/, '');
-      body = [after].concat(lines.slice(lines.indexOf(first) + 1)).join('\n').trim();
+      } else out.unit = rest.trim();
+      out.code = 'Marassi ' + rest.trim();
+      body = (t.slice(0, seg.at) + t.slice(seg.at + seg.txt.length)).replace(/^[\s\/\-:،,]+|[\s\/\-:،,]+$/g, '').replace(/\n{3,}/g, '\n\n').trim();
     }
     out.details = body || t;
     var txt = out.details;
