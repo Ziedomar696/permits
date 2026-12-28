@@ -732,7 +732,9 @@
   ];
   var KIND_RULES = [   // بالترتيب: أول قاعدة تنطبق هي النوع
     ['uber', /اوبر|أوبر|uber/i], ['delivery', /دليفر[يى]|ديليفر[يى]|delivery|طلبات|اوردر|أوردر|talabat/i],
-    ['inspection', /معاين/], ['driver', /سواق|سائق|السواق|driver/i], ['services', /ونش|سباك|كهربائ|صيان|خدم[ةه]|نظاف/],
+    ['inspection', /معاين/], ['driver', /سواق|سائق|السواق|driver/i],
+    ['out', /خروج|يخرج|هيخرج|تخرج|هتخرج|اخراج|إخراج|يطلع|هيطلع/],   // أي «خروج» في الرسالة ← بلاغ خروج
+    ['services', /ونش|سباك|كهربائ|صيان|خدم[ةه]|نظاف/],
     ['finishing', /مهندس/], ['install', /فني|فنى|تركيب|يركب|هيركب/],
     ['goods', /عفش|متعلقات|ادوات|أدوات|عد[ةه] |عد[ةه]$|تشطيب|مراتب|سرا[يئ]ر|كنب|كراتين|سيراميك|شمسي|شتل|زرع|عربي[ةه]|مرا[يئ]ا|نجار|موبيليا|اثاث|أثاث/],
     ['visitor', /مالك|زا[ئي]ر|ضيف|ضيوف|اخت|أخت|اخو|أخو|والد|قريب|بالدخول|دخول|يدخل/]
@@ -747,10 +749,10 @@
       COMMUNITIES.forEach(function(c){ var k = c[0].toLowerCase(); if (!hit && low.indexOf(k) === 0 && /^($|[\s\-])/.test(low.slice(k.length))) hit = c; });
       if (hit) {
         var code = rest.slice(hit[0].length).replace(/^[\s\-]+/, '').replace(/^P\d+\s+/i, '');
-        out.loc = hit[1]; out.unit = hit[1] + ' · ' + code;
+        out.loc = hit[1]; out.unit = hit[1] + ' · ' + code; out.code = 'Marassi ' + rest;
         var s = cfg.sectors.filter(function(x){ return impNorm(x.name) === impNorm(hit[2]); })[0];
         if (s) out.sector = String(s.id);
-      } else out.unit = rest;
+      } else { out.unit = rest; out.code = 'Marassi ' + rest; }
       var after = first.slice(first.indexOf(m[0]) + m[0].length).replace(/^[\s\/]+/, '');
       body = [after].concat(lines.slice(lines.indexOf(first) + 1)).join('\n').trim();
     }
@@ -758,10 +760,11 @@
     var txt = out.details;
     for (var i = 0; i < KIND_RULES.length && !out.kind; i++) {
       if (!KIND_RULES[i][1].test(txt)) continue;
-      if (KIND_RULES[i][0] === 'goods') {   // دخول ولا خروج: أول كلمة تيجي في الرسالة
-        var a = txt.search(/دخول|يدخل|هيدخل|تدخل|ادخال|إدخال/), b = txt.search(/خروج|يخرج|هيخرج|تخرج|هتخرج|اخراج|إخراج/);
-        out.kind = b >= 0 && (a < 0 || b < a) ? 'goods_out' : 'goods_in';
-      } else out.kind = KIND_RULES[i][0];
+      if (KIND_RULES[i][0] === 'out') {   // فيه خروج: لو فيه كمان دخول عفش/حاجات ← دخول وخروج
+        var inGoods = /دخول|يدخل|هيدخل|تدخل|ادخال|إدخال/.test(txt) && KIND_RULES.filter(function(r){ return r[0] === 'goods'; })[0][1].test(txt);
+        out.kind = inGoods ? 'goods_both' : 'goods_out';
+      } else if (KIND_RULES[i][0] === 'goods') out.kind = 'goods_in';
+      else out.kind = KIND_RULES[i][0];
     }
     if (!out.unit) out.miss.push('الوحدة'); if (!out.sector) out.miss.push('القطاع'); if (!out.kind) out.miss.push('النوع');
     return out;
@@ -793,8 +796,24 @@
       var ok = [r.unit && 'الوحدة: ' + r.unit, r.sector && 'القطاع: ' + secName(r.sector), r.kind && 'النوع: ' + cfg.rtypes['r_' + r.kind]].filter(Boolean);
       st.className = 'status ' + (r.miss.length ? 'warn' : 'ok');
       st.textContent = (ok.length ? '✓ ' + ok.join(' · ') : '') + (r.miss.length ? (ok.length ? ' — ' : '') + '⚠️ مقدرتش أعرف: ' + r.miss.join('، ') + '. اختارها بإيدك.' : ' — راجع وابعت.');
-      if (!r.sector && r.unit) call('unitSector', token, r.unit).then(function(c){ if (c.length === 1 && !$('#rs').value) { $('#rs').value = c[0]; } }).catch(function(){});
+      if (!r.sector && r.unit) call('unitSector', token, r.unit).then(function(c){ if (c.length === 1 && !$('#rs').value) { $('#rs').value = c[0]; checkUnit(r.code); } }).catch(function(){});
+      else checkUnit(r.code);
     });
+    // القطاع معروف ← بندوّر على الوحدة في كشف وحدات القطاع ده، ولو مكتوبة غلط بنقترح الأقرب
+    function checkUnit(code){
+      var sec = $('#rs').value, box = $('#rmu');
+      if (!box) { box = document.createElement('div'); box.id = 'rmu'; box.className = 'status'; $('#rmst').after(box); }
+      box.innerHTML = '';
+      if (!sec || !code) return;
+      call('matchUnit', token, sec, code).then(function(m){
+        if (m.noUnits) { box.innerHTML = '<span class="muted">كشف الوحدات مش مرفوع للقطاع ده، فالوحدة ماتراجعتش.</span>'; return; }
+        if (m.exact) { var p = parseCallMsg(m.exact); if (p.unit) $('#ru2').value = p.unit; box.className = 'status ok'; box.textContent = '✓ الوحدة موجودة في كشف وحدات ' + secName(sec) + ': ' + m.exact; return; }
+        box.className = 'status warn';
+        box.innerHTML = m.list.length ? '⚠️ الوحدة دي مش موجودة بالظبط في الكشف. تقصد: ' + m.list.map(function(c){ return '<button type="button" class="btn sec sm" data-uc="' + esc(c) + '" style="margin:2px">' + esc(c.replace(/^Marassi\s+/i, '')) + '</button>'; }).join('') : '⚠️ الوحدة دي مش موجودة في كشف وحدات ' + esc(secName(sec)) + '. راجعها.';
+        box.querySelectorAll('[data-uc]').forEach(function(b){ b.onclick = function(){ var p = parseCallMsg(b.dataset.uc); if (p.unit) $('#ru2').value = p.unit; box.className = 'status ok'; box.textContent = '✓ اتختارت: ' + b.dataset.uc; }; });
+      }).catch(function(){});
+    }
+    $('#rs').addEventListener('change', function(){ if ($('#rmsg') && $('#rmsg').value.trim()) checkUnit(parseCallMsg($('#rmsg').value).code); });
     $('#ru2').addEventListener('change', function(){   // القطاع بيتختار لوحده من كشف الوحدات
       var u = this.value.trim(); if (!u || $('#rs').value) return;
       call('unitSector', token, u).then(function(c){ if (c.length === 1 && !$('#rs').value) $('#rs').value = c[0]; }).catch(function(){});

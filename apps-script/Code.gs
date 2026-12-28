@@ -52,7 +52,7 @@ var TYPES = {
 };
 
 // ===== بلاغات الكول سنتر =====
-var REPORT_KINDS = { goods_in: 'دخول عفش / متعلقات / أدوات', goods_out: 'خروج عفش / متعلقات / أدوات', visitor: 'دخول مالك / زائر', driver: 'دخول سواق',
+var REPORT_KINDS = { goods_in: 'دخول عفش / متعلقات / أدوات', goods_out: 'خروج عفش / متعلقات / أدوات', goods_both: 'دخول وخروج عفش / متعلقات / أدوات', visitor: 'دخول مالك / زائر', driver: 'دخول سواق',
   services: 'خدمات', install: 'تركيبات', finishing: 'مهندس تشطيبات', inspection: 'معاينة', delivery: 'دليفري', uber: 'أوبر', other: 'بلاغ آخر' };
 var REPORT_HOURS = 72;
 var REPORT_MAKERS = ['admin', 'entry', 'emaar'];   // الإدارة ومشرف أمن إعمار
@@ -1051,6 +1051,35 @@ function unitsInfo(token) {
   var count = {}; rows_('Units').forEach(function (u) { count[u.sector] = (count[u.sector] || 0) + 1; });
   return { total: Object.keys(count).reduce(function (n, k) { return n + count[k]; }, 0), bySector: count };
 }
+/** بلاغات الكول سنتر: الوحدة المكتوبة في الرسالة ← أقرب وحدة في كشف الوحدات جوه القطاع ده.
+ *  بيرجع { exact, list: [أكواد مقترحة] }. القطاع معروف الأول، فالبحث بيبقى جوه وحداته بس. */
+function matchUnit(token, sector, text) {
+  var user = session_(token);
+  need_(user, REPORT_MAKERS);
+  var n = function (v) { return String(v || '').toUpperCase().replace(/^\s*MARASSI\s+/, '').replace(/[^A-Z0-9]/g, ''); };
+  var want = n(text);
+  if (!want) return { exact: '', list: [] };
+  var units = crows_('Units').filter(function (u) { return String(u.sector) === String(sector); }).map(function (u) { return u.code; });
+  if (!units.length) return { exact: '', list: [], noUnits: true };
+  var exact = units.filter(function (c) { return n(c) === want; })[0];
+  if (exact) return { exact: exact, list: [] };
+  var dist = function (a, b) {   // Levenshtein صغير
+    var m = a.length, k = b.length, d = []; for (var i = 0; i <= m; i++) { d[i] = [i]; } for (var j = 0; j <= k; j++) d[0][j] = j;
+    for (i = 1; i <= m; i++) for (j = 1; j <= k; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[m][k];
+  };
+  var tailNum = (want.match(/\d+$/) || [''])[0];
+  var scored = units.map(function (c) {
+    var nc = n(c), sc;
+    if (nc.slice(-want.length) === want) sc = 0;                       // الرسالة فيها آخر جزء من الكود بس
+    else if (want.slice(-nc.length) === nc) sc = 0.5;
+    else { var tail = nc.slice(-want.length); sc = 0.5 + dist(tail, want); }
+    if (tailNum && (nc.match(/\d+$/) || [''])[0] !== tailNum) sc += 1;   // رقم الوحدة الأخير مختلف: أبعد شوية
+    return [sc, c];
+  }).filter(function (x) { return x[0] <= 3; }).sort(function (a, b) { return a[0] - b[0]; });
+  return { exact: scored.length && scored[0][0] === 0 && (scored.length === 1 || scored[1][0] > 0) ? scored[0][1] : '', list: scored.slice(0, 5).map(function (x) { return x[1]; }) };
+}
+
 /** للفورم: الوحدة دي تبع أنهي قطاع؟ */
 function unitSector(token, unit) {
   var user = session_(token);
