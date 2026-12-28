@@ -57,6 +57,8 @@ var REPORT_KINDS = { goods_in: 'دخول عفش / متعلقات / أدوات', 
 var REPORT_HOURS = 72;
 var REPORT_MAKERS = ['admin', 'entry', 'emaar'];   // الإدارة ومشرف أمن إعمار
 var REPORT_CLOSERS = ['admin', 'supervisor'];       // بالإضافة للبوابات (بتسجيل الخروج)
+var ALERT_DAYS = 7;   // تنبيهات البلاغات اللي خلصت مدتها بتفضل ظاهرة أسبوع لحد ما حد يراجعها
+var REVIEWERS = ['admin', 'emaar', 'supervisor'];
 
 var ROLES = { admin: 'مدير النظام', entry: 'إدخال بيانات', supervisor: 'مشرف قطاع', emaar: 'مشرف أمن إعمار', cctv: 'مراقب CCTV',
   main_gate: 'بوابة خارجية', sector_gate: 'بوابة قطاع' };
@@ -389,7 +391,7 @@ function parseJson_(s) { try { var v = JSON.parse(s || '[]'); return Array.isArr
 function listDocs(token, opts) {
   var user = session_(token);
   opts = opts || {};
-  var stamp = ver_() + '|' + today_();
+  var stamp = ver_() + '|' + today_() + '|' + Math.floor(Date.now() / 600000);   // كل ١٠ دقايق بيتحدث (البلاغات اللي مدتها بتخلص)
   if (opts.ver && opts.ver === stamp && !opts.q) return { same: true, ver: stamp };   // مفيش جديد: رد سريع من غير ما نقرا أي شيت
   var keepFrom = Utilities.formatDate(new Date(Date.now() - (opts.days || 60) * 864e5), TZ, 'yyyy-MM-dd');
   var docs;
@@ -415,8 +417,24 @@ function listDocs(token, opts) {
   var ackRows = crows_('Acks'), byDoc = {};
   ackRows.forEach(function (a) { (byDoc[a.docId] = byDoc[a.docId] || []).push(a); });
   var sups = user.role === 'supervisor' ? [] : crows_('Users').filter(function (u) { return u.role === 'supervisor' && u.active === 'yes'; }).map(userObj_);
+  // تنبيهات: بلاغ خلصت مدته (٧٢ ساعة) ومحدش دخل خالص، أو دخل ومتسجلش خروج
+  var alerts = [];
+  if (['admin', 'entry', 'emaar', 'supervisor', 'main_gate', 'sector_gate'].indexOf(user.role) >= 0) {
+    var allMoves = {}; crows_('Moves').forEach(function (m) { (allMoves[m.docId] = allMoves[m.docId] || []).push(moveOut_(m)); });
+    var since = Date.now() - ALERT_DAYS * 864e5;
+    crows_('Reports').forEach(function (r) {
+      var exp = new Date(r.expiresAt).getTime();
+      if (r.status !== 'open' || !(exp <= Date.now()) || exp < since) return;
+      var d = repAsDoc_(r);
+      if (!canSee_(user, d)) return;
+      if (user.role === 'sector_gate' && String(d.sector) !== sectorOfGate_(user.gate)) return;
+      var ms = allMoves[r.id] || [];
+      alerts.push({ id: r.id, kind: r.kind, sector: r.sector, unit: r.unit, details: r.details, createdAt: r.createdAt, expiresAt: r.expiresAt,
+        alert: ms.some(function (m) { return m.kind === 'in'; }) ? 'stuck' : 'noshow', moves: ms });
+    });
+  }
   return {
-    today: today_(), ver: stamp,
+    today: today_(), ver: stamp, alerts: alerts,
     docs: docs.map(function (d) {
       var mine = (byDoc[d.id] || []).filter(function (a) { return a.at >= (d.updatedAt || d.createdAt); });
       var o = {};
@@ -568,6 +586,20 @@ function closeReport(token, id, note) {
     return true;
   });
 }
+/** تنبيه بلاغ خلصت مدته: الإدارة / إعمار / مشرف القطاع بيعلّموا إنه اتراجع. */
+function reviewReport(token, id, note) {
+  var user = session_(token);
+  need_(user, REVIEWERS);
+  return withLock_(function () {
+    var r = rows_('Reports').filter(function (x) { return x.id === id; })[0];
+    if (!r || !canSee_(user, repAsDoc_(r))) throw new Error('البلاغ مش موجود.');
+    if (r.status !== 'open') throw new Error('البلاغ ده اتقفل أو اتراجع بالفعل.');
+    r.status = 'reviewed'; r.closedAt = now_(); r.closedBy = user.username; r.closedByName = user.name + ' · مراجعة'; r.closeNote = clean_(note, 300);
+    update_('Reports', r._row, r);
+    return true;
+  });
+}
+
 /** مرفق للبلاغ (صورة أو PDF من الكول سنتر). */
 function uploadAttach(token, b64, mime, name) {
   var user = session_(token);
@@ -696,7 +728,8 @@ function recordMove(token, docId, kind) {
   if (!isGate_(user.role)) throw new Error('التسجيل للبوابات بس.');
   if (kind !== 'in' && kind !== 'out') throw new Error('اختار دخول ولا خروج.');
   var f = findAny_(docId), d = f.doc;
-  if (!d || !canSee_(user, d) || !gateSees_(user, d)) throw new Error(f.rep ? 'البلاغ ده اتقفل أو خلصت مدته.' : 'التصريح ده مش ساري النهارده على البوابة دي.');
+  var lateOut = f.rep && kind === 'out' && f.rep.status === 'open' && (user.role !== 'sector_gate' || String(f.rep.sector) === sectorOfGate_(user.gate));   // خروج متأخر بعد ما المدة خلصت
+  if (!d || !canSee_(user, d) || (!gateSees_(user, d) && !lateOut)) throw new Error(f.rep ? 'البلاغ ده اتقفل أو خلصت مدته.' : 'التصريح ده مش ساري النهارده على البوابة دي.');
   return withLock_(function () {
     var m = { id: Utilities.getUuid().slice(0, 8), docId: docId, day: today_(), gateType: user.role === 'main_gate' ? 'main' : 'sector',
       gate: user.gate, kind: kind, at: now_(), by: user.username, byName: user.name };

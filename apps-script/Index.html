@@ -60,6 +60,9 @@
   .card.t-facility{border-inline-start-color:#2a7ab8}.card.t-delegation{border-inline-start-color:#b5651d}
   .card.t-retail{border-inline-start-color:#c0396b}
   .card.rep{border-inline-start-color:#d4380d}.st-done{background:var(--okb);color:var(--ok)}
+  .al{background:#fde7e5;border:1px solid #f3b4ae;border-radius:12px;padding:10px 12px;margin-bottom:10px}
+  .al .it{background:#fff;border-radius:9px;padding:8px 10px;margin-top:8px;border-inline-start:4px solid var(--bad)}
+  .al .it.noshow{border-inline-start-color:var(--warn)}
   .rdetails{white-space:pre-wrap;background:#fff7ed;border-radius:8px;padding:6px 9px;margin:6px 0;font-size:14px}
   .badge{display:inline-block;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700;background:var(--grayb);color:var(--ink)}
   .st{border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700}
@@ -152,6 +155,7 @@
   <nav id="nav"></nav>
   <main>
     <section id="v-list">
+      <div id="alertBox" class="hide"></div>
       <div id="newBanner" class="banner hide"></div>
       <div class="groups" id="groups"></div>
       <div class="chips" id="chips"></div>
@@ -277,7 +281,7 @@
   var $ = function(s){ return document.querySelector(s); };
   var TOKEN_KEY = 'mp-permits-token';
   var token = null, user = null, cfg = null, docs = [], today = '';
-  var dataVer = '', PAGE = 60, shown = PAGE;
+  var dataVer = '', PAGE = 60, shown = PAGE, alerts = [], alertOpen = false;
   var view = 'list', chip = 'active', att = null, editingId = null, seen = {}, firstLoad = true, pollT = null, audioCtx = null;
 
   // ===== السيرفر =====
@@ -309,6 +313,7 @@
     if (d.isReport) {
       if (d.status === 'cancelled') return ['x', 'ملغي'];
       if (d.status === 'closed') return ['done', '✓ اتقفل'];
+      if (d.status === 'reviewed') return ['done', 'خلصت مدته · اتراجع'];
       var hl = (Date.parse(d.expiresAt) - Date.now()) / 36e5;
       if (!(hl > 0)) return ['old', 'خلصت مدته'];
       return ['on', 'مفتوح · فاضل ' + (hl >= 1 ? Math.floor(hl) + ' ساعة' : Math.max(1, Math.round(hl * 60)) + ' دقيقة')];
@@ -423,7 +428,7 @@
   };
   $('#lp').onkeydown = function(e){ if (e.key === 'Enter') $('#lbtn').click(); };
   function logout(silent){
-    token = null; store(TOKEN_KEY, null); clearInterval(pollT); docs = []; dataVer = ''; seen = {}; firstLoad = true;
+    token = null; store(TOKEN_KEY, null); clearInterval(pollT); docs = []; dataVer = ''; alerts = []; alertOpen = false; seen = {}; firstLoad = true;
     showLogin(); if (silent) $('#lerr').textContent = 'انتهت الجلسة، ادخل تاني.';
   }
   $('#outBtn').onclick = function(){ logout(); };
@@ -485,6 +490,9 @@
     return call('listDocs', token, { ver: dataVer }).then(function(r){
       if (r.same) return;   // مفيش أي تغيير من آخر مرة
       dataVer = r.ver || ''; today = r.today; docs = r.docs;
+      var newAl = (r.alerts || []).filter(function(a){ return !seen['a' + a.id + a.alert]; });
+      if (!firstLoad && newAl.length) { beep(); toast('🚨 ' + newAl.length + ' تنبيه بلاغ خلصت مدته', 5000); }
+      alerts = r.alerts || []; alerts.forEach(function(a){ seen['a' + a.id + a.alert] = 1; });
       var fresh = docs.filter(isNewFor).filter(function(d){ return !seen[d.id + d.updatedAt]; });
       if (!firstLoad && fresh.length && isScoped()) { beep(); toast('وصلك ' + fresh.length + ' جديد'); }
       fresh.forEach(function(d){ seen[d.id + d.updatedAt] = 1; });
@@ -530,7 +538,37 @@
       .concat(d.vehicles.map(function(v){ return v.plate + ' ' + v.owner; })).join(' ');
     return norm(hay).indexOf(norm(q)) >= 0;
   }
+  function renderAlerts(){
+    var box = $('#alertBox');
+    if (!alerts.length) { box.classList.add('hide'); box.innerHTML = ''; return; }
+    var ns = alerts.filter(function(a){ return a.alert === 'noshow'; }).length, st = alerts.length - ns;
+    var canRev = ['admin', 'emaar', 'supervisor'].indexOf(user.role) >= 0, canOut = isGateRole() || user.role === 'supervisor' || user.role === 'admin';
+    box.className = 'al';
+    box.innerHTML = '<div class="row" style="justify-content:space-between;cursor:pointer" id="alTog"><b>🚨 ' + alerts.length + ' بلاغ خلصت مدته (٧٢ ساعة) ومحتاج متابعة</b><span class="muted">' +
+      (st ? '🔴 ' + st + ' دخل ومتسجلش خروج' : '') + (st && ns ? ' · ' : '') + (ns ? '🟠 ' + ns + ' محدش دخل خالص' : '') + ' ' + (alertOpen ? '▲' : '▼') + '</span></div>' +
+      (alertOpen ? alerts.map(function(a){
+        var last = (a.moves || []).slice().sort(function(x, y){ return x.at < y.at ? 1 : -1; })[0];
+        return '<div class="it ' + a.alert + '"><b>' + (a.alert === 'stuck' ? '🔴 دخل ومتسجلش خروج' : '🟠 محدش دخل خالص') + '</b> · ' + esc(cfg.rtypes['r_' + a.kind] || '') +
+          '<div class="meta">📍 <b>' + esc(secName(a.sector)) + '</b> · 🏠 <span dir="auto">' + esc(a.unit) + '</span></div>' +
+          '<div class="meta muted">اتسجل ' + fmtT(a.createdAt) + ' · خلصت ' + fmtT(a.expiresAt) + (last ? ' · آخر حركة: ' + (last.kind === 'in' ? 'دخول ' : 'خروج ') + esc(last.gate || '') + ' ' + fmtT(last.at) : '') + '</div>' +
+          (a.details ? '<div class="meta" style="white-space:pre-wrap">' + esc(a.details) + '</div>' : '') +
+          '<div class="acts">' + (a.alert === 'stuck' && canOut ? '<button class="btn sm" data-al="out" data-id="' + a.id + '">🚪 سجّل الخروج دلوقتي</button>' : '') +
+          (canRev ? '<button class="btn ghost sm" data-al="rev" data-id="' + a.id + '">✓ تمت المراجعة</button>' : '') + '</div></div>';
+      }).join('') : '');
+    $('#alTog').onclick = function(){ alertOpen = !alertOpen; renderAlerts(); };
+    box.querySelectorAll('[data-al]').forEach(function(b){ b.onclick = function(){
+      var id = b.dataset.id, out = b.dataset.al === 'out';
+      ask(out ? 'تسجيل خروج متأخر للبلاغ ده؟' : 'البلاغ ده اتراجع؟ هيختفي التنبيه عند الكل.', { input: 'ملاحظة (اختياري)', ok: out ? '🚪 سجّل الخروج' : '✓ تمت المراجعة' }).then(function(note){
+        if (note === null) return;
+        b.disabled = true;
+        var p = out ? (isGateRole() ? call('recordMove', token, id, 'out') : call('closeReport', token, id, note)) : call('reviewReport', token, id, note);
+        p.then(function(){ toast(out ? 'اتسجل الخروج' : 'اتسجلت المراجعة'); alerts = alerts.filter(function(x){ return x.id !== id; }); renderAlerts(); refresh(); })
+          .catch(function(e){ b.disabled = false; toast(e.message); });
+      });
+    }; });
+  }
   function renderList(){
+    renderAlerts();
     var q0 = $('#q').value.trim(), gpool = docs;
     if (q0 && foundQ && q0.indexOf(foundQ) === 0) { var hv = {}; docs.forEach(function(d){ hv[d.id] = 1; }); gpool = docs.concat(found.filter(function(d){ return !hv[d.id]; })); }
     $('#groups').innerHTML = GROUPS.map(function(g){
