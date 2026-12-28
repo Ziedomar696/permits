@@ -52,7 +52,8 @@ var TYPES = {
 };
 
 // ===== بلاغات الكول سنتر =====
-var REPORT_KINDS = { furn_in: 'دخول عفش', furn_out: 'خروج عفش', tools_out: 'خروج أدوات / منقولات', maint: 'خدمات صيانة', other: 'بلاغ آخر' };
+var REPORT_KINDS = { goods_in: 'دخول عفش / متعلقات / أدوات', goods_out: 'خروج عفش / متعلقات / أدوات', visitor: 'دخول مالك / زائر', driver: 'دخول سواق',
+  services: 'خدمات', install: 'تركيبات', finishing: 'مهندس تشطيبات', inspection: 'معاينة', delivery: 'دليفري', uber: 'أوبر', other: 'بلاغ آخر' };
 var REPORT_HOURS = 72;
 var REPORT_MAKERS = ['admin', 'entry', 'emaar'];   // الإدارة ومشرف أمن إعمار
 var REPORT_CLOSERS = ['admin', 'supervisor'];       // بالإضافة للبوابات (بتسجيل الخروج)
