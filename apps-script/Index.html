@@ -518,7 +518,7 @@
     }, 450);
   });
   // ===== التصاريح / التفويضات / تصاريح المحلات: كل واحد لوحده =====
-  var GROUPS = [['permits', 'التصاريح', ['unit', 'project', 'facility', 'other']], ['delegation', 'التفويضات', ['delegation']], ['retail', 'تصاريح المحلات', ['retail']], ['notices', '📧 إخطارات الجهات', ['notice']], ['reports', '📞 بلاغات الكول سنتر', []]];
+  var GROUPS = [['permits', 'التصاريح', ['unit', 'project', 'facility', 'other']], ['delegation', 'التفويضات', ['delegation']], ['retail', 'تصاريح المحلات', ['retail']], ['notices', '📧 بلاغات الإدارات', ['notice']], ['reports', '📞 بلاغات الكول سنتر', []]];
   var group = load('mp-group') || 'permits';
   if (!GROUPS.some(function(g){ return g[0] === group; })) group = 'permits';
   function groupOf(d){ if (d.isReport) return 'reports'; for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][2].indexOf(d.type) >= 0) return GROUPS[i][0]; return 'permits'; }
@@ -633,7 +633,7 @@
     // بنعرض أول ٦٠ كارت بس (أسرع بكتير)، والباقي بزرار
     var more = list.length - shown;
     var addRep = group === 'reports' && canReport() ? '<button class="btn" id="newRep" style="width:100%;margin-bottom:10px">📞 + بلاغ جديد من الكول سنتر</button>' :
-      group === 'notices' && canEdit() ? '<button class="btn" id="newNotice" style="width:100%;margin-bottom:10px">📧 + إخطار جهة جديد (من الإيميل)</button>' : '';
+      group === 'notices' && canEdit() ? '<button class="btn" id="newNotice" style="width:100%;margin-bottom:10px">📧 + بلاغ إدارة جديد (من الإيميل)</button>' : '';
     $('#list').innerHTML = addRep + (list.length ? list.slice(0, shown).map(card).join('') +
       (more > 0 ? '<button class="btn sec" id="moreBtn" style="width:100%;margin-bottom:12px">عرض ' + Math.min(PAGE, more) + ' كمان (فاضل ' + more + ')</button>' : '')
       : '<div class="empty">' + (q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>');
@@ -851,12 +851,12 @@
     d = d || {};
     var secOpts = '<option value="">— اختار —</option>' + sectorOptions(false);
     var allId = (cfg.sectors.filter(function(x){ return /^all\s*marassi$/i.test(String(x.name).trim()); })[0] || {}).id || '';
-    dialog('<b>' + (d.id ? 'تعديل الإخطار' : '📧 إخطار جهة جديد (من الإيميل)') + '</b>' +
+    dialog('<b>' + (d.id ? 'تعديل البلاغ' : '📧 بلاغ إدارة جديد (من الإيميل)') + '</b>' +
       '<p class="muted" style="margin:4px 0 8px">الصق نص الإيميل، أو ارفع الـ PDF أو الصورة، والبرنامج هيطلّع الأسماء والأرقام القومية والعربيات والفترة. راجع وصحّح قبل الحفظ.</p>' +
       (d.id ? '' : '<label>📋 نص الإيميل<textarea id="nmsg" style="min-height:80px" placeholder="الصق الإيميل هنا…"></textarea></label>' +
         '<label style="margin-top:6px">📎 أو ارفع PDF / صورة<input type="file" id="nfile" accept="image/*,application/pdf"></label>') +
       '<div class="status" id="nst"></div>' +
-      '<div class="grid" style="margin-top:8px"><label>الجهة<input id="np" value="' + esc(d.party || '') + '"></label>' +
+      '<div class="grid" style="margin-top:8px"><label>الإدارة / الجهة<input id="np" value="' + esc(d.party || '') + '"></label>' +
       '<label>القطاع<select id="nsec">' + secOpts + '</select></label>' +
       '<label>من<input type="date" id="nf" value="' + esc(d.from || today) + '"></label><label>إلى<input type="date" id="nto" value="' + esc(d.to || '') + '"></label>' +
       '<label class="full">الموضوع<input id="nt" value="' + esc(d.title || '') + '"></label>' +
@@ -909,9 +909,9 @@
       $('#nerr').textContent = '';
       if (!body.sector) { $('#nerr').textContent = 'اختار القطاع.'; return; }
       if (!body.from || !body.to) { $('#nerr').textContent = 'اكتب الفترة من / إلى.'; return; }
-      if (!people.length) { $('#nerr').textContent = 'مفيش أسماء في الإخطار.'; return; }
+      if (!people.length) { $('#nerr').textContent = 'مفيش أسماء في البلاغ.'; return; }
       b.disabled = true;
-      call('saveDoc', token, body).then(function(){ closeDialog(); toast(d.id ? 'اتحفظ التعديل' : 'اتبعت الإخطار (' + people.length + ' شخص)'); chip = 'active'; refresh(); })
+      call('saveDoc', token, body).then(function(){ closeDialog(); toast(d.id ? 'اتحفظ التعديل' : 'اتبعت البلاغ (' + people.length + ' شخص)'); chip = 'active'; refresh(); })
         .catch(function(e){ b.disabled = false; $('#nerr').textContent = e.message; });
     };
   }
