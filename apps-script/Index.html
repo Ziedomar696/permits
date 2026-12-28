@@ -1174,6 +1174,31 @@
         return '<tr><td>' + fmtD(v.day) + '</td><td>' + esc(secName(v.d.sector)) + '</td><td>' + esc([v.d.unit, v.d.party].filter(String).join(' · ')) + '</td><td dir="ltr">' + esc(v.d.workHours || '—') + '</td><td dir="ltr">' + (v.r.mi ? hm(v.r.mi.at) : '—') + ' / ' + (v.r.mo ? hm(v.r.mo.at) : '—') + '</td><td style="color:var(--bad)">' + v.r.issues.map(esc).join('<br>') + '</td></tr>';
       }).join('') + '</table>' : '') + '</div>';
 
+    // ===== بلاغات الكول سنتر =====
+    var rs = (rep.reports || []).filter(function(r){ var day = String(r.createdAt).slice(0, 10); return day >= pr[0] && day <= pr[1] && (!fs || String(r.sector) === fs); });
+    var nowMs = Date.now(), rState = function(r){ return r.status === 'cancelled' ? 'x' : r.status === 'closed' ? 'done' : Date.parse(r.expiresAt) > nowMs ? 'open' : 'expired'; };
+    var rc = { open: 0, done: 0, expired: 0, x: 0 }; rs.forEach(function(r){ rc[rState(r)]++; });
+    var closeH = rs.filter(function(r){ return rState(r) === 'done' && r.closedAt; }).map(function(r){ return (Date.parse(r.closedAt) - Date.parse(r.createdAt)) / 36e5; });
+    var avgClose = closeH.length ? closeH.reduce(function(a, b){ return a + b; }, 0) / closeH.length : null;
+    var expired = rs.filter(function(r){ return rState(r) === 'expired'; }).sort(function(a, b){ return a.expiresAt < b.expiresAt ? 1 : -1; });
+    h += '<div class="box" style="margin-top:12px"><div class="ch-t">📞 بلاغات الكول سنتر</div><div class="ch-s">حسب يوم تسجيل البلاغ في الفترة' + (fs ? ' · ' + esc(secName(fs)) : '') + '</div>' +
+      '<div class="tiles" style="margin:8px 0">' +
+      '<div class="tile"><div class="n num">' + rs.length + '</div><div class="l">بلاغ في الفترة</div></div>' +
+      '<div class="tile"><div class="n num">' + rc.open + '</div><div class="l">مفتوح دلوقتي</div></div>' +
+      '<div class="tile"><div class="n num">' + rc.done + '</div><div class="l">✓ اتقفل بتسجيل خروج</div></div>' +
+      '<div class="tile' + (rc.expired ? ' warn' : '') + '"><div class="n num">' + rc.expired + '</div><div class="l">⚠️ خلصت مدته من غير خروج</div></div>' +
+      '<div class="tile"><div class="n num">' + rc.x + '</div><div class="l">اتلغى</div></div>' +
+      '<div class="tile"><div class="n">' + dur(avgClose) + '</div><div class="l">متوسط وقت القفل</div></div></div>';
+    var rk = {}, rsec = {};
+    rs.forEach(function(r){ var k = cfg.rtypes['r_' + r.kind] || r.kind; rk[k] = (rk[k] || 0) + 1; rsec[secName(r.sector)] = (rsec[secName(r.sector)] || 0) + 1; });
+    var rows2 = function(o){ return Object.keys(o).map(function(k){ return [k, o[k]]; }).sort(function(a, b){ return b[1] - a[1]; }); };
+    h += rs.length ? '<div class="charts"><div><div class="ch-t">حسب النوع</div>' + hbars(rows2(rk), rs.length) + '</div><div><div class="ch-t">حسب القطاع</div>' + hbars(rows2(rsec), rs.length) + '</div></div>' : '<p class="muted">مفيش بلاغات في الفترة دي.</p>';
+    if (expired.length) h += '<div class="ch-t" style="margin-top:12px">⚠️ بلاغات خلصت مدتها ومفيش تسجيل خروج</div><table><tr><th>النوع</th><th>القطاع</th><th>الوحدة</th><th>اتسجل</th><th>آخر حركة</th></tr>' + expired.slice(0, 100).map(function(r){
+      var m = (r.moves || []).slice().sort(function(a, b){ return a.at < b.at ? 1 : -1; })[0];
+      return '<tr><td>' + esc(cfg.rtypes['r_' + r.kind] || r.kind) + '</td><td>' + esc(secName(r.sector)) + '</td><td dir="auto">' + esc(r.unit) + '</td><td>' + fmtT(r.createdAt) + '</td><td>' + (m ? esc((m.kind === 'in' ? 'دخول ' : 'خروج ') + (m.gate || '')) + ' ' + fmtT(m.at) : '<span class="muted">مفيش حركة خالص</span>') + '</td></tr>';
+    }).join('') + '</table>';
+    h += '</div>';
+
     // بينتهي قريب
     h += '<div class="box"><div class="ch-t">⏰ بينتهي خلال ٣ أيام</div>' + (soon.length ? '<table><tr><th>النوع</th><th>القطاع</th><th>الوحدة / الاسم</th><th>ينتهي</th></tr>' + soon.map(function(d){
       return '<tr><td>' + esc(cfg.types[d.type]) + '</td><td>' + esc(secName(d.sector)) + '</td><td>' + esc([d.unit, d.party].filter(String).join(' · ')) + '</td><td>' + fmtD(d.to) + (d.to === t ? ' (النهارده)' : '') + '</td></tr>';

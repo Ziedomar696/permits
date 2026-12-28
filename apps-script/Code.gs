@@ -592,7 +592,11 @@ function reportData(token) {
         title: d.title || d.description, createdAt: d.createdAt, updatedAt: d.updatedAt || d.createdAt,
         people: parseJson_(d.people).length, acks: acks[d.id] || [], workHours: d.workHours || '', moves: moves[d.id] || [], imp: /^استيراد/.test(d.createdByName || '') };
     }),
-    supervisors: rows_('Users').filter(function (u) { return u.role === 'supervisor' && u.active === 'yes'; }).map(userObj_)
+    supervisors: rows_('Users').filter(function (u) { return u.role === 'supervisor' && u.active === 'yes'; }).map(userObj_),
+    reports: rows_('Reports').map(function (r) {   // بلاغات الكول سنتر للتقارير
+      return { id: r.id, kind: r.kind, sector: r.sector, unit: r.unit, createdAt: r.createdAt, expiresAt: r.expiresAt, status: r.status,
+        closedAt: r.closedAt, closedByName: r.closedByName, createdByName: r.createdByName, moves: moves[r.id] || [], acks: acks[r.id] || [] };
+    })
   };
 }
 
