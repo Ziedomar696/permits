@@ -22,7 +22,10 @@ var SCHEMA = {
   Acks: ['docId', 'username', 'name', 'at'],
   Snaps: ['id', 'docId', 'day', 'kind', 'fileId', 'at', 'by', 'byName'],
   Moves: ['id', 'docId', 'day', 'gateType', 'gate', 'kind', 'at', 'by', 'byName'],
-  Units: ['code', 'sector']   // كشف الوحدات الرسمي (MSA Units - By Parcel): كل وحدة وقطاعها
+  Units: ['code', 'sector'],   // كشف الوحدات الرسمي (MSA Units - By Parcel): كل وحدة وقطاعها
+  // بلاغات الكول سنتر: شيت لوحده. ساري ٧٢ ساعة من وقت التسجيل، وبيتقفل أول ما يتسجل خروج
+  Reports: ['id', 'createdAt', 'createdBy', 'createdByName', 'kind', 'sector', 'unit', 'details', 'expiresAt', 'status',
+    'closedAt', 'closedBy', 'closedByName', 'closeNote', 'fileId', 'fileName', 'fileMime', 'updatedAt', 'gates', 'cancelReason']
 };
 
 // البوابات (من شيت MSA_Gates): الرئيسية + بوابات كل قطاع حسب رقمه
@@ -47,6 +50,12 @@ var TYPES = {
   retail: 'تصريح محلات',
   other: 'أخرى'
 };
+
+// ===== بلاغات الكول سنتر =====
+var REPORT_KINDS = { furn_in: 'دخول عفش', furn_out: 'خروج عفش', tools_out: 'خروج أدوات / منقولات', maint: 'خدمات صيانة', other: 'بلاغ آخر' };
+var REPORT_HOURS = 72;
+var REPORT_MAKERS = ['admin', 'entry', 'emaar'];   // الإدارة ومشرف أمن إعمار
+var REPORT_CLOSERS = ['admin', 'supervisor'];       // بالإضافة للبوابات (بتسجيل الخروج)
 
 var ROLES = { admin: 'مدير النظام', entry: 'إدخال بيانات', supervisor: 'مشرف قطاع', emaar: 'مشرف أمن إعمار', cctv: 'مراقب CCTV',
   main_gate: 'بوابة خارجية', sector_gate: 'بوابة قطاع' };
@@ -346,7 +355,8 @@ function changePassword(token, oldPw, newPw) {
 }
 
 function config_() {
-  return { types: TYPES, roles: ROLES, today: today_(), mainGates: MAIN_GATES, sectorGates: gateMap_(),
+  var rtypes = {}; Object.keys(REPORT_KINDS).forEach(function (k) { rtypes['r_' + k] = REPORT_KINDS[k]; });
+  return { types: TYPES, rtypes: rtypes, reportHours: REPORT_HOURS, roles: ROLES, today: today_(), mainGates: MAIN_GATES, sectorGates: gateMap_(),
     sectors: rows_('Sectors').map(function (s) { return { id: s.id, name: s.name, kind: s.kind, keywords: s.keywords, gates: s.gates || '' }; }) };
 }
 
@@ -354,6 +364,23 @@ function config_() {
 function canSee_(user, doc) {
   if (!scoped_(user.role)) return true;
   return user.sectors.indexOf('*') >= 0 || user.sectors.indexOf(String(doc.sector)) >= 0;
+}
+
+/** البلاغ بشكل المستند، علشان القايمة والكروت والبوابات والاطّلاع يشتغلوا عليه زي التصاريح. */
+function repAsDoc_(r) {
+  var day = function (iso) { var t = new Date(iso); return isNaN(t) ? '' : Utilities.formatDate(t, TZ, 'yyyy-MM-dd'); };
+  return { id: r.id, type: 'r_' + r.kind, refNo: '', sector: r.sector, unit: r.unit, party: '', contact: '',
+    from: day(r.createdAt), to: day(r.expiresAt), title: REPORT_KINDS[r.kind] || 'بلاغ', description: r.details, labor: '',
+    people: '[]', vehicles: '[]', fileId: r.fileId, fileName: r.fileName, fileMime: r.fileMime, notes: '', status: r.status,
+    cancelReason: r.cancelReason, updatedAt: r.updatedAt || r.createdAt, createdAt: r.createdAt, createdBy: r.createdBy, createdByName: r.createdByName,
+    workHours: '', gates: r.gates, isReport: true, expiresAt: r.expiresAt, closedAt: r.closedAt, closedByName: r.closedByName, closeNote: r.closeNote };
+}
+function repOpen_(r) { return r.status === 'open' && new Date(r.expiresAt).getTime() > Date.now(); }
+function findAny_(id) {   // تصريح ولا بلاغ
+  var d = rows_('Docs').filter(function (x) { return x.id === id; })[0];
+  if (d) return { doc: d };
+  var r = rows_('Reports').filter(function (x) { return x.id === id; })[0];
+  return r ? { doc: repAsDoc_(r), rep: r } : {};
 }
 
 function parseJson_(s) { try { var v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
@@ -371,6 +398,13 @@ function listDocs(token, opts) {
       return canSee_(user, d) && norm_([d.refNo, d.unit, d.party, d.contact, d.title, d.description, d.notes, d.people, d.vehicles].join(' ')).indexOf(q) >= 0;
     }).sort(function (a, b) { return a.to < b.to ? 1 : -1; }).slice(0, 80);
   } else docs = crows_('Docs').filter(function (d) { return canSee_(user, d) && (opts.all || d.to >= keepFrom || !d.to); });
+  var keepIso = keepFrom + 'T00:00:00';
+  var reps = crows_('Reports').map(repAsDoc_).filter(function (d) {
+    if (!canSee_(user, d)) return false;
+    if (opts.q) return norm_([d.unit, d.description, d.title, d.createdByName].join(' ')).indexOf(norm_(opts.q)) >= 0;
+    return opts.all || d.createdAt >= keepIso;
+  });
+  docs = docs.concat(reps);
   if (isGate_(user.role)) docs = docs.filter(function (d) { return gateSees_(user, d); });
   var day = today_(), moveBy = {};
   if (MOVE_VIEWERS.indexOf(user.role) >= 0 || isGate_(user.role))
@@ -386,6 +420,7 @@ function listDocs(token, opts) {
       var mine = (byDoc[d.id] || []).filter(function (a) { return a.at >= (d.updatedAt || d.createdAt); });
       var o = {};
       SCHEMA.Docs.forEach(function (k) { o[k] = d[k]; });
+      if (d.isReport) { o.isReport = true; o.expiresAt = d.expiresAt; o.closedAt = d.closedAt; o.closedByName = d.closedByName; o.closeNote = d.closeNote; }
       o.people = parseJson_(d.people); o.vehicles = parseJson_(d.vehicles); o.snaps = SNAP_VIEWERS.indexOf(user.role) >= 0 ? (snapBy[d.id] || []) : []; o.moves = moveBy[d.id] || [];
       if (user.role === 'supervisor') o.acked = mine.some(function (a) { return a.username === user.username; });
       else {
@@ -463,7 +498,7 @@ function cancelDoc(token, id, reason) {
 
 function ackDoc(token, id) {
   var user = session_(token);
-  var d = rows_('Docs').filter(function (x) { return x.id === id; })[0];
+  var d = findAny_(id).doc;
   if (!d || !canSee_(user, d)) throw new Error('المستند مش موجود.');
   var since = d.updatedAt || d.createdAt;
   if (rows_('Acks').some(function (a) { return a.docId === id && a.username === user.username && a.at >= since; })) return true;
@@ -471,6 +506,75 @@ function ackDoc(token, id) {
     append_('Acks', { docId: id, username: user.username, name: user.name, at: now_() });
     return true;
   });
+}
+
+// ===== بلاغات الكول سنتر: إضافة / تعديل / إلغاء / قفل =====
+function saveReport(token, d) {
+  var user = session_(token);
+  need_(user, REPORT_MAKERS);
+  d = d || {};
+  if (!REPORT_KINDS[d.kind]) throw new Error('اختار نوع البلاغ.');
+  if (!config_().sectors.some(function (s) { return String(s.id) === String(d.sector); })) throw new Error('اختار القطاع.');
+  var unit = clean_(d.unit, 120), details = clean_(d.details, 1500);
+  if (!unit) throw new Error('اكتب رقم الوحدة.');
+  if (!details) throw new Error('اكتب تفاصيل البلاغ.');
+  return withLock_(function () {
+    if (d.id) {
+      var r = rows_('Reports').filter(function (x) { return x.id === d.id; })[0];
+      if (!r) throw new Error('البلاغ مش موجود.');
+      if (r.status !== 'open') throw new Error('البلاغ ده اتقفل، مينفعش يتعدل.');
+      r.kind = d.kind; r.sector = String(d.sector); r.unit = unit; r.details = details; r.updatedAt = now_();
+      if (d.fileId) { r.fileId = clean_(d.fileId, 120); r.fileName = clean_(d.fileName, 150); r.fileMime = clean_(d.fileMime, 60); }
+      update_('Reports', r._row, r);
+      return { id: r.id };
+    }
+    var at = now_();
+    var o = { id: 'R' + Utilities.getUuid().slice(0, 7), createdAt: at, updatedAt: at, createdBy: user.username, createdByName: user.name,
+      kind: d.kind, sector: String(d.sector), unit: unit, details: details, status: 'open',
+      expiresAt: new Date(Date.now() + REPORT_HOURS * 3600 * 1000).toISOString(),
+      fileId: clean_(d.fileId, 120), fileName: clean_(d.fileName, 150), fileMime: clean_(d.fileMime, 60) };
+    append_('Reports', o);
+    return { id: o.id };
+  });
+}
+function cancelReport(token, id, reason) {
+  var user = session_(token);
+  need_(user, REPORT_MAKERS);
+  return withLock_(function () {
+    var r = rows_('Reports').filter(function (x) { return x.id === id; })[0];
+    if (!r) throw new Error('البلاغ مش موجود.');
+    r.status = 'cancelled'; r.cancelReason = clean_(reason, 200); r.updatedAt = now_();
+    update_('Reports', r._row, r);
+    return true;
+  });
+}
+function closeRep_(r, user, where, note) {
+  r.status = 'closed'; r.closedAt = now_(); r.closedBy = user.username;
+  r.closedByName = user.name + (where ? ' · ' + where : ''); r.closeNote = clean_(note, 300);
+  update_('Reports', r._row, r);
+}
+/** مشرف القطاع (أو المدير) بيسجّل الخروج ويقفل البلاغ. */
+function closeReport(token, id, note) {
+  var user = session_(token);
+  need_(user, REPORT_CLOSERS);
+  return withLock_(function () {
+    var r = rows_('Reports').filter(function (x) { return x.id === id; })[0];
+    if (!r || !canSee_(user, repAsDoc_(r))) throw new Error('البلاغ مش موجود.');
+    if (r.status !== 'open') throw new Error('البلاغ ده مقفول بالفعل.');
+    append_('Moves', { id: Utilities.getUuid().slice(0, 8), docId: id, day: today_(), gateType: 'sector', gate: user.role === 'supervisor' ? 'مشرف القطاع' : 'الإدارة',
+      kind: 'out', at: now_(), by: user.username, byName: user.name });
+    closeRep_(r, user, user.role === 'supervisor' ? 'مشرف القطاع' : 'الإدارة', note);
+    return true;
+  });
+}
+/** مرفق للبلاغ (صورة أو PDF من الكول سنتر). */
+function uploadAttach(token, b64, mime, name) {
+  var user = session_(token);
+  need_(user, REPORT_MAKERS);
+  mime = String(mime || '');
+  if (!/^image\/|^application\/pdf$/.test(mime)) throw new Error('ارفع صورة أو PDF بس.');
+  var f = folder_().createFile(Utilities.newBlob(Utilities.base64Decode(b64), mime, clean_(name || 'report', 150)));
+  return { fileId: f.getId(), fileName: f.getName(), fileMime: mime };
 }
 
 // ===== التقارير =====
@@ -563,7 +667,11 @@ function moveOut_(m) { return { id: m.id, day: m.day, gateType: m.gateType, gate
 // البوابة بتشوف التصاريح الساري النهارده اللي مسموح تدخل منها (أو اللي مالهاش بوابات محددة)
 function gateSees_(user, d) {
   var day = today_();
-  if (d.status === 'cancelled' || d.from > day || d.to < day) return false;
+  if (d.isReport) {   // البلاغ: مفتوح ولسه ماعداش ٧٢ ساعة، وبيظهر على كل البوابات الخارجية وبوابات قطاعه
+    if (d.status !== 'open' || new Date(d.expiresAt).getTime() <= Date.now()) return false;
+    if (user.role === 'sector_gate') return String(d.sector) === sectorOfGate_(user.gate);
+    if (!d.gates) return true;
+  } else if (d.status === 'cancelled' || d.from > day || d.to < day) return false;
   if (user.role === 'sector_gate' && String(d.sector) !== sectorOfGate_(user.gate)) return false;
   var list = String(d.gates || sectorGatesOf_(d.sector)).split(',').map(function (g) { return g.trim(); }).filter(String);
   if (!list.length) return true;
@@ -582,13 +690,15 @@ function recordMove(token, docId, kind) {
   var user = session_(token);
   if (!isGate_(user.role)) throw new Error('التسجيل للبوابات بس.');
   if (kind !== 'in' && kind !== 'out') throw new Error('اختار دخول ولا خروج.');
-  var d = rows_('Docs').filter(function (x) { return x.id === docId; })[0];
-  if (!d || !canSee_(user, d) || !gateSees_(user, d)) throw new Error('التصريح ده مش ساري النهارده على البوابة دي.');
+  var f = findAny_(docId), d = f.doc;
+  if (!d || !canSee_(user, d) || !gateSees_(user, d)) throw new Error(f.rep ? 'البلاغ ده اتقفل أو خلصت مدته.' : 'التصريح ده مش ساري النهارده على البوابة دي.');
   return withLock_(function () {
     var m = { id: Utilities.getUuid().slice(0, 8), docId: docId, day: today_(), gateType: user.role === 'main_gate' ? 'main' : 'sector',
       gate: user.gate, kind: kind, at: now_(), by: user.username, byName: user.name };
     append_('Moves', m);
-    return moveOut_(m);
+    if (f.rep && kind === 'out') closeRep_(f.rep, user, user.gate, '');   // البلاغ بيتقفل مع أول خروج
+    var o = moveOut_(m); if (f.rep && kind === 'out') o.closed = true;
+    return o;
   });
 }
 
@@ -629,7 +739,7 @@ function getFile(token, fileId) {
   var snapDocs = {}; rows_('Snaps').forEach(function (x) { if (x.fileId === fileId) snapDocs[x.docId] = 1; });
   if (Object.keys(snapDocs).length && SNAP_VIEWERS.indexOf(user.role) < 0) throw new Error('مالكش صلاحية على الملف ده.');
   // لازم الملف يكون مرفق تصريح أو لقطة كاميرا، والمستخدم يقدر يشوف التصريح ده
-  var ok = rows_('Docs').some(function (d) {
+  var ok = rows_('Docs').concat(rows_('Reports').map(repAsDoc_)).some(function (d) {
     return (d.fileId === fileId || snapDocs[d.id]) && canSee_(user, d) && (!isGate_(user.role) || gateSees_(user, d));
   });
   if (!ok) throw new Error('مالكش صلاحية على الملف ده.');
@@ -943,7 +1053,7 @@ function unitsInfo(token) {
 /** للفورم: الوحدة دي تبع أنهي قطاع؟ */
 function unitSector(token, unit) {
   var user = session_(token);
-  need_(user, ['admin', 'entry']);
+  need_(user, ['admin', 'entry', 'emaar']);
   return unitSectors_(unit);
 }
 /** المستندات اللي قطاعها مش زي قطاع وحدتها في الكشف (والوحدة معروفة لقطاع واحد بس). */

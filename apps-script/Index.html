@@ -59,6 +59,8 @@
   .card.t-unit{border-inline-start-color:#0b5f6b}.card.t-project{border-inline-start-color:#6a4fb3}
   .card.t-facility{border-inline-start-color:#2a7ab8}.card.t-delegation{border-inline-start-color:#b5651d}
   .card.t-retail{border-inline-start-color:#c0396b}
+  .card.rep{border-inline-start-color:#d4380d}.st-done{background:var(--okb);color:var(--ok)}
+  .rdetails{white-space:pre-wrap;background:#fff7ed;border-radius:8px;padding:6px 9px;margin:6px 0;font-size:14px}
   .badge{display:inline-block;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700;background:var(--grayb);color:var(--ink)}
   .st{border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700}
   .st-on{background:var(--okb);color:var(--ok)}.st-soon{background:var(--warnb);color:var(--warn)}
@@ -304,6 +306,13 @@
     .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[\s\-_\/\\.#]/g, '').toLowerCase(); }
   function secName(id){ var s = (cfg.sectors || []).filter(function(x){ return String(x.id) === String(id); })[0]; return s ? s.name : '—'; }
   function status(d){
+    if (d.isReport) {
+      if (d.status === 'cancelled') return ['x', 'ملغي'];
+      if (d.status === 'closed') return ['done', '✓ اتقفل'];
+      var hl = (Date.parse(d.expiresAt) - Date.now()) / 36e5;
+      if (!(hl > 0)) return ['old', 'خلصت مدته'];
+      return ['on', 'مفتوح · فاضل ' + (hl >= 1 ? Math.floor(hl) + ' ساعة' : Math.max(1, Math.round(hl * 60)) + ' دقيقة')];
+    }
     if (d.status === 'cancelled') return ['x', 'ملغي'];
     if (d.from > today) return ['soon', 'يبدأ ' + fmtD(d.from)];
     if (d.to < today) return ['old', 'منتهي'];
@@ -311,7 +320,7 @@
   }
   function isNewFor(d){
     var s = status(d)[0];
-    if (s === 'x' || s === 'old') return false;
+    if (s === 'x' || s === 'old' || s === 'done') return false;
     if (user.role === 'cctv') return s === 'on' && !(snapToday(d, 'in') && snapToday(d, 'out'));
     if (user.role === 'main_gate') { var tm = track(d, today); return !!tm.mi && !tm.mo; }
     if (user.role === 'sector_gate') { var ts = track(d, today); return !!ts.mi && !ts.si && !ts.mo; }
@@ -384,6 +393,7 @@
   function isGateRole(){ return user && (user.role === 'main_gate' || user.role === 'sector_gate'); }
   function hm(iso){ var t = new Date(iso); return isNaN(t) ? '' : (t.getHours() < 10 ? '0' : '') + t.getHours() + ':' + (t.getMinutes() < 10 ? '0' : '') + t.getMinutes(); }
   function canEdit(){ return user && (user.role === 'admin' || user.role === 'entry'); }
+  function canReport(){ return user && ['admin', 'entry', 'emaar'].indexOf(user.role) >= 0; }
 
   // ===== الدخول =====
   function showLogin(){
@@ -399,6 +409,8 @@
   };
   function start(r){
     user = r.user; cfg = r.config; today = cfg.today;
+    cfg.rtypes = cfg.rtypes || {}; Object.keys(cfg.rtypes).forEach(function(k){ cfg.types[k] = cfg.rtypes[k]; });
+    GROUPS[3][2] = Object.keys(cfg.rtypes);
     $('#login').classList.add('hide'); $('#app').classList.remove('hide');
     $('#who').textContent = user.name + ' · ' + user.roleName;
     buildNav(); buildSelects(); go('list'); refresh();
@@ -459,7 +471,7 @@
     var mine = sectorOptions(true);
     $('#fSec').innerHTML = '<option value="">كل القطاعات</option>' + mine;
     $('#fSec').classList.toggle('hide', isScoped() && user.sectors.length < 2 && user.sectors[0] !== '*');
-    var tOpts = Object.keys(cfg.types).map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
+    var tOpts = Object.keys(cfg.types).filter(function(k){ return k.indexOf('r_') !== 0; }).map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
     $('#fType').innerHTML = '<option value="">كل الأنواع</option>' + tOpts;
     if (typeof applyGroupFilters === 'function') applyGroupFilters();
     $('#f-type').innerHTML = tOpts;
@@ -476,6 +488,10 @@
       var fresh = docs.filter(isNewFor).filter(function(d){ return !seen[d.id + d.updatedAt]; });
       if (!firstLoad && fresh.length && isScoped()) { beep(); toast('وصلك ' + fresh.length + ' جديد'); }
       fresh.forEach(function(d){ seen[d.id + d.updatedAt] = 1; });
+      // البوابات: بلاغ كول سنتر جديد ← صوت وتنبيه
+      var newRep = docs.filter(function(d){ return d.isReport && status(d)[0] === 'on' && !seen['r' + d.id]; });
+      if (!firstLoad && newRep.length && isGateRole()) { beep(); toast('📞 وصل ' + newRep.length + ' بلاغ جديد من الكول سنتر', 5000); }
+      newRep.forEach(function(d){ seen['r' + d.id] = 1; });
       firstLoad = false;
       renderList();
     }).catch(function(e){ if (!/الجلسة/.test(e.message)) toast(e.message); });
@@ -491,14 +507,14 @@
     }, 450);
   });
   // ===== التصاريح / التفويضات / تصاريح المحلات: كل واحد لوحده =====
-  var GROUPS = [['permits', 'التصاريح', ['unit', 'project', 'facility', 'other']], ['delegation', 'التفويضات', ['delegation']], ['retail', 'تصاريح المحلات', ['retail']]];
+  var GROUPS = [['permits', 'التصاريح', ['unit', 'project', 'facility', 'other']], ['delegation', 'التفويضات', ['delegation']], ['retail', 'تصاريح المحلات', ['retail']], ['reports', '📞 بلاغات الكول سنتر', []]];
   var group = load('mp-group') || 'permits';
   if (!GROUPS.some(function(g){ return g[0] === group; })) group = 'permits';
-  function groupOf(d){ for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][2].indexOf(d.type) >= 0) return GROUPS[i][0]; return 'permits'; }
+  function groupOf(d){ if (d.isReport) return 'reports'; for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][2].indexOf(d.type) >= 0) return GROUPS[i][0]; return 'permits'; }
   function applyGroupFilters(){
     var types = GROUPS.filter(function(g){ return g[0] === group; })[0][2];
     var ft = $('#fType'), curT = ft.value;
-    ft.innerHTML = '<option value="">كل أنواع التصاريح</option>' + types.map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
+    ft.innerHTML = '<option value="">' + (group === 'reports' ? 'كل أنواع البلاغات' : 'كل أنواع التصاريح') + '</option>' + types.map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
     ft.value = types.indexOf(curT) >= 0 ? curT : '';
     ft.classList.toggle('hide', types.length < 2);
     var sel = $('#fSec'), cur = sel.value, kind = group === 'retail' ? 'تجاري' : '';
@@ -538,12 +554,14 @@
       ppl.all += n;
       if (s === 'on') { counts.active++; ppl.active += n; }
       if (s === 'soon') { counts.soon++; ppl.soon += n; }
-      if (s === 'old' || s === 'x') { counts.old++; ppl.old += n; }
+      if (s === 'old' || s === 'x' || s === 'done') { counts.old++; ppl.old += n; }
       if (isNewFor(d)) { counts.new++; ppl.new += n; }
     });
     var showPpl = group === 'delegation' || cdocs.some(function(d){ return (d.people || []).length; });
     var newLbl = user.role === 'main_gate' ? 'جوه الكمبوند دلوقتي' : user.role === 'sector_gate' ? 'دخلوا ولسه ماوصلوش القطاع' : user.role === 'cctv' ? 'ناقص لقطة النهارده' : user.role === 'supervisor' ? 'لم أطّلع عليه' : 'بانتظار الاطّلاع';
-    var cs = [['new', newLbl], ['active', 'ساري'], ['soon', 'قادم'], ['old', 'منتهي / ملغي'], ['all', 'الكل']];
+    var cs = group === 'reports' ? [['new', newLbl], ['active', 'مفتوح'], ['old', 'مقفول / خلصت مدته'], ['all', 'الكل']]
+      : [['new', newLbl], ['active', 'ساري'], ['soon', 'قادم'], ['old', 'منتهي / ملغي'], ['all', 'الكل']];
+    if (group === 'reports' && chip === 'soon') chip = 'active';
     $('#chips').innerHTML = cs.map(function(c){
       return '<button class="chip' + (chip === c[0] ? ' on' : '') + '" data-c="' + c[0] + '">' + c[1] +
         (c[0] === 'new' && counts.new ? '<b>' + counts.new + '</b>' : ' (' + counts[c[0]] + ')') +
@@ -563,7 +581,7 @@
       if (!q) {
         if (chip === 'active' && s !== 'on') return false;
         if (chip === 'soon' && s !== 'soon') return false;
-        if (chip === 'old' && s !== 'old' && s !== 'x') return false;
+        if (chip === 'old' && s !== 'old' && s !== 'x' && s !== 'done') return false;
         if (chip === 'new' && !isNewFor(d)) return false;
       }
       return (!fs || String(d.sector) === fs) && (!ft || d.type === ft) && matches(d, q);
@@ -571,29 +589,35 @@
     if (chip === 'active' || chip === 'soon') list.sort(function(a, b){ return a.to < b.to ? -1 : 1; });
     // بنعرض أول ٦٠ كارت بس (أسرع بكتير)، والباقي بزرار
     var more = list.length - shown;
-    $('#list').innerHTML = list.length ? list.slice(0, shown).map(card).join('') +
+    var addRep = group === 'reports' && canReport() ? '<button class="btn" id="newRep" style="width:100%;margin-bottom:10px">📞 + بلاغ جديد من الكول سنتر</button>' : '';
+    $('#list').innerHTML = addRep + (list.length ? list.slice(0, shown).map(card).join('') +
       (more > 0 ? '<button class="btn sec" id="moreBtn" style="width:100%;margin-bottom:12px">عرض ' + Math.min(PAGE, more) + ' كمان (فاضل ' + more + ')</button>' : '')
-      : '<div class="empty">' + (q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>';
+      : '<div class="empty">' + (q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>');
+    if ($('#newRep')) $('#newRep').onclick = function(){ reportForm(null); };
     if ($('#moreBtn')) $('#moreBtn').onclick = function(){ shown += PAGE; renderList(); };
     $('#list').querySelectorAll('[data-a]').forEach(function(b){ b.onclick = function(){ act(b.dataset.a, b.dataset.id, b); }; });
   }
 
   function card(d){
     var st = status(d), left = '';
-    if (st[0] === 'on') { var n = days(today, d.to); left = n === 0 ? ' · آخر يوم النهارده' : ' · فاضل ' + n + ' يوم'; }
+    if (st[0] === 'on' && !d.isReport) { var n = days(today, d.to); left = n === 0 ? ' · آخر يوم النهارده' : ' · فاضل ' + n + ' يوم'; }
     var ppl = d.people.slice(0, 4).map(function(p){ return '<span class="tag">👤 ' + esc(p.name || p.nid) + (p.role ? ' · ' + esc(p.role) : '') + '</span>'; }).join('') +
       (d.people.length > 4 ? '<span class="tag">+' + (d.people.length - 4) + '</span>' : '');
     var cars = d.vehicles.map(function(v){ return '<span class="tag">🚗 ' + esc(v.plate) + (v.model ? ' · ' + esc(v.model) : '') + '</span>'; }).join('');
-    var h = '<div class="card t-' + d.type + (isNewFor(d) && isScoped() ? ' new' : '') + '">' +
+    var h = '<div class="card t-' + d.type + (d.isReport ? ' rep' : '') + (isNewFor(d) && isScoped() ? ' new' : '') + '">' +
       '<div class="row"><span class="badge">' + esc(cfg.types[d.type]) + '</span><span class="st st-' + st[0] + '">' + st[1] + '</span>' +
       (d.refNo ? '<span class="muted" dir="ltr">' + esc(d.refNo) + '</span>' : '') + '</div>' +
       '<div class="ttl">' + esc(d.title || d.description || cfg.types[d.type]) + '</div>' +
       '<div class="meta">📍 <b>' + esc(secName(d.sector)) + '</b></div>' +
       (d.unit ? '<div class="meta">🏠 <span dir="auto">' + esc(d.unit) + '</span></div>' : '') +
       (d.party || d.contact ? '<div class="meta">🏷️ ' + esc(d.party) + (d.contact ? ' · <span dir="ltr">' + esc(d.contact) + '</span>' : '') + '</div>' : '') +
-      '<div class="meta">📅 من ' + fmtD(d.from) + ' إلى ' + fmtD(d.to) + left + (d.labor ? ' · 👷 ' + esc(d.labor) + ' عامل' : '') + '</div>' +
+      (d.isReport
+        ? (d.description ? '<div class="rdetails">' + esc(d.description) + '</div>' : '') +
+          '<div class="meta">🕒 اتسجل ' + fmtT(d.createdAt) + ' · ساري لحد ' + fmtT(d.expiresAt) + ' <span class="muted">(' + (cfg.reportHours || 72) + ' ساعة)</span></div>' +
+          (d.status === 'closed' ? '<div class="meta" style="color:var(--ok);font-weight:700">🚪 اتقفل ' + fmtT(d.closedAt) + (d.closedByName ? ' · ' + esc(d.closedByName) : '') + (d.closeNote ? ' · ' + esc(d.closeNote) : '') + '</div>' : '')
+        : '<div class="meta">📅 من ' + fmtD(d.from) + ' إلى ' + fmtD(d.to) + left + (d.labor ? ' · 👷 ' + esc(d.labor) + ' عامل' : '') + '</div>') +
       (d.workHours ? '<div class="meta">🕘 مواعيد العمل: <span dir="ltr">' + esc(d.workHours) + '</span></div>' : '') +
-      (d.gates ? '<div class="meta">🚪 البوابات: ' + esc(d.gates) + '</div>' : secGates(d.sector).length ? '<div class="meta">🚪 البوابات: ' + esc(secGates(d.sector).join(', ')) + ' <span class="muted">(بوابات القطاع)</span></div>' : '') +
+      (d.isReport ? '' : d.gates ? '<div class="meta">🚪 البوابات: ' + esc(d.gates) + '</div>' : secGates(d.sector).length ? '<div class="meta">🚪 البوابات: ' + esc(secGates(d.sector).join(', ')) + ' <span class="muted">(بوابات القطاع)</span></div>' : '') +
       (ppl || cars ? '<div class="tags">' + ppl + cars + '</div>' : '') +
       snapLine(d, st[0]) + moveLine(d, st[0]) +
       (d.notes ? '<div class="meta" style="color:var(--warn)">📝 ' + esc(d.notes) + '</div>' : '') +
@@ -603,9 +627,12 @@
       '<button class="btn ghost sm" data-a="det" data-id="' + d.id + '">التفاصيل</button>';
     if (user.role === 'supervisor' && !d.acked && d.status !== 'cancelled') h += '<button class="btn okb sm" data-a="ack" data-id="' + d.id + '">✓ تم الاطلاع</button>';
     if (user.role === 'supervisor' && d.acked) h += '<span class="muted" style="align-self:center">✓ اطّلعت عليه</span>';
-    if (canEdit() && d.status !== 'cancelled') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
+    if (d.isReport) {
+      if ((user.role === 'supervisor' || user.role === 'admin') && st[0] === 'on') h += '<button class="btn sm" data-a="rclose" data-id="' + d.id + '">🚪 خرج · قفل البلاغ</button>';
+      if (canReport() && st[0] === 'on') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
+    } else if (canEdit() && d.status !== 'cancelled') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
     h += '</div>';
-    if (['admin', 'entry', 'emaar'].indexOf(user.role) >= 0 && d.status !== 'cancelled' && (st[0] === 'on' || st[0] === 'soon' || (d.acks || []).length)) {
+    if (['admin', 'entry', 'emaar'].indexOf(user.role) >= 0 && d.status !== 'cancelled' && (st[0] === 'on' || st[0] === 'soon' || st[0] === 'done' || (d.acks || []).length)) {
       var a = (d.acks || []).map(function(x){ return esc(x.name); }), p = (d.pending || []).map(esc);
       h += '<div class="ackline">' + (a.length ? '✓ اطّلع: ' + a.join('، ') : '') + (a.length && p.length ? ' · ' : '') +
         (p.length ? '<span class="p">⏳ بانتظار اطّلاع: ' + p.join('، ') + '</span>' : '') + (!a.length && !p.length ? '⚠️ مفيش مشرف متسجل على القطاع ده' : '') + '</div>';
@@ -657,7 +684,7 @@
       var dup = k === 'in' ? (main ? tt.mi && !tt.mo : tt.si && !tt.so) : (main ? tt.mo : tt.so);
       var go = function(){
         btn.disabled = true;
-        call('recordMove', token, d.id, k).then(function(m){ d.moves = (d.moves || []).concat([m]); renderList(); toast('اتسجل ' + (k === 'in' ? (main ? 'الدخول' : 'الوصول للقطاع') : 'الخروج') + ' ' + hm(m.at)); })
+        call('recordMove', token, d.id, k).then(function(m){ d.moves = (d.moves || []).concat([m]); if (m.closed) { d.status = 'closed'; d.closedAt = m.at; d.closedByName = m.byName; refresh(); } renderList(); toast('اتسجل ' + (k === 'in' ? (main ? 'الدخول' : 'الوصول للقطاع') : 'الخروج') + ' ' + hm(m.at)); })
           .catch(function(e){ btn.disabled = false; toast(e.message); });
       };
       if (dup) ask('متسجل قبل كده النهارده. تسجّل تاني؟', { ok: 'أيوه سجّل' }).then(function(r){ if (r) go(); }); else go();
@@ -668,6 +695,21 @@
       call('ackDoc', token, id).then(function(){ d.acked = true; renderList(); toast('اتسجل إنك اطّلعت'); })
         .catch(function(e){ btn.disabled = false; toast(e.message); });
     }
+    if (a === 'edit' && d.isReport) { reportForm(d); return; }
+    if (a === 'cancel' && d.isReport) {
+      ask('إلغاء البلاغ ده؟ هيختفي من عند البوابات والمشرفين.', { input: 'سبب الإلغاء (اختياري)', ok: 'إلغاء البلاغ', danger: true }).then(function(r){
+        if (r === null) return;
+        call('cancelReport', token, id, r).then(function(){ toast('اتلغى البلاغ'); refresh(); }).catch(function(e){ toast(e.message); });
+      });
+      return;
+    }
+    if (a === 'rclose') {
+      ask('تسجيل خروج وقفل البلاغ ده؟', { input: 'ملاحظة (اختياري)', ok: '🚪 خرج · قفل' }).then(function(r){
+        if (r === null) return;
+        btn.disabled = true;
+        call('closeReport', token, id, r).then(function(){ toast('اتسجل الخروج واتقفل البلاغ'); refresh(); }).catch(function(e){ btn.disabled = false; toast(e.message); });
+      });
+    }
     if (a === 'edit') { fillForm(d); go('add'); }
     if (a === 'cancel') {
       ask('إلغاء "' + (d.title || cfg.types[d.type]) + '"؟ هيختفي من الساري عند المشرفين.', { input: 'سبب الإلغاء (اختياري)', ok: 'إلغاء المستند', danger: true }).then(function(r){
@@ -675,6 +717,37 @@
         call('cancelDoc', token, id, r).then(function(){ toast('اتلغى'); refresh(); }).catch(function(e){ toast(e.message); });
       });
     }
+  }
+
+  // ===== بلاغ جديد / تعديل بلاغ (الكول سنتر) =====
+  function reportForm(d){
+    d = d || {};
+    var kinds = Object.keys(cfg.rtypes).map(function(k){ var kk = k.slice(2); return '<option value="' + kk + '"' + (d.type === k ? ' selected' : '') + '>' + esc(cfg.rtypes[k]) + '</option>'; }).join('');
+    dialog('<b>' + (d.id ? 'تعديل البلاغ' : '📞 بلاغ جديد من الكول سنتر') + '</b>' +
+      '<p class="muted" style="margin:4px 0 8px">بيوصل لمشرف القطاع وبوابة القطاع والبوابات الخارجية، وساري ' + (cfg.reportHours || 72) + ' ساعة، وبيتقفل أول ما يتسجل الخروج.</p>' +
+      '<div class="grid"><label>نوع البلاغ<select id="rk">' + kinds + '</select></label>' +
+      '<label>القطاع<select id="rs"><option value="">— اختار —</option>' + sectorOptions(false) + '</select></label>' +
+      '<label class="full">رقم الوحدة / المكان<input id="ru2" dir="auto" placeholder="مثلًا: Faya 3D-G-2" value="' + esc(d.unit || '') + '"></label>' +
+      '<label class="full">تفاصيل البلاغ<textarea id="rd" placeholder="اكتب البلاغ زي ما جه من الكول سنتر: نوع الخدمة، العربية، العدد، المعاد...">' + esc(d.description || '') + '</textarea></label>' +
+      '<label class="full">مرفق (اختياري)<input type="file" id="rf" accept="image/*,application/pdf"></label></div>' +
+      (d.fileName ? '<p class="muted">📎 المرفق الحالي: ' + esc(d.fileName) + '</p>' : '') +
+      '<div class="err" id="rerr2"></div><div class="row"><button class="btn" id="rok">' + (d.id ? 'حفظ التعديل' : 'إرسال البلاغ') + '</button><button class="btn ghost" id="rno">رجوع</button></div>');
+    if (d.sector) $('#rs').value = d.sector;
+    $('#rno').onclick = closeDialog;
+    $('#ru2').addEventListener('change', function(){   // القطاع بيتختار لوحده من كشف الوحدات
+      var u = this.value.trim(); if (!u || $('#rs').value) return;
+      call('unitSector', token, u).then(function(c){ if (c.length === 1 && !$('#rs').value) $('#rs').value = c[0]; }).catch(function(){});
+    });
+    $('#rok').onclick = function(){
+      var b = this, f = $('#rf').files[0], body = { id: d.id, kind: $('#rk').value, sector: $('#rs').value, unit: $('#ru2').value, details: $('#rd').value };
+      $('#rerr2').textContent = '';
+      if (!body.sector) { $('#rerr2').textContent = 'اختار القطاع.'; return; }
+      b.disabled = true;
+      var up = f ? (/pdf/i.test(f.type) ? Promise.resolve(f) : shrink(f)).then(function(bl){ return toB64(bl).then(function(x){ return call('uploadAttach', token, x, /pdf/i.test(f.type) ? 'application/pdf' : 'image/jpeg', f.name); }); }) : Promise.resolve(null);
+      up.then(function(a){ if (a) { body.fileId = a.fileId; body.fileName = a.fileName; body.fileMime = a.fileMime; } return call('saveReport', token, body); })
+        .then(function(){ closeDialog(); toast(d.id ? 'اتحفظ التعديل' : 'اتبعت البلاغ لـ ' + secName(body.sector) + ' والبوابات'); chip = 'active'; refresh(); })
+        .catch(function(e){ b.disabled = false; $('#rerr2').textContent = e.message; });
+    };
   }
 
   // ===== عرض المرفقات =====
@@ -888,7 +961,7 @@
     tipEl.style.left = Math.max(6, x) + 'px'; tipEl.style.top = (y < 6 ? e.clientY + 16 : y) + 'px';
   }
   function loadReport(){
-    $('#rType').innerHTML = '<option value="">كل الأنواع</option>' + Object.keys(cfg.types).map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
+    $('#rType').innerHTML = '<option value="">كل الأنواع</option>' + Object.keys(cfg.types).filter(function(k){ return k.indexOf('r_') !== 0; }).map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
     $('#rSec').innerHTML = '<option value="">كل القطاعات</option>' + sectorOptions(false);
     $('#rep').innerHTML = '<p class="muted">بيحمّل...</p>';
     call('reportData', token).then(function(r){ rep = r; renderReport(); }).catch(function(e){ $('#rep').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
