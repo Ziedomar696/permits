@@ -603,8 +603,10 @@
     try { renderGroup(); } finally { docs = allDocs; }
   }
   function renderGroup(){
-    var fs0 = $('#fSec').value, ft0 = $('#fType').value;   // الأرقام بتتحسب على القطاع والنوع المختارين في الفلتر
-    var cdocs = docs.filter(function(d){ return (!fs0 || String(d.sector) === fs0) && (!ft0 || d.type === ft0); });
+    var fs0 = $('#fSec').value, ft0 = $('#fType').value;   // الأرقام بتتحسب على القطاع والنوع المختارين في الفلتر (وعلى البحث لو فيه بحث)
+    var q = $('#q').value.trim(), pool = docs;
+    if (q && foundQ && q.indexOf(foundQ) === 0) { var have = {}; docs.forEach(function(d){ have[d.id] = 1; }); pool = docs.concat(found.filter(function(d){ return !have[d.id] && groupOf(d) === group; })); }
+    var cdocs = pool.filter(function(d){ return (!fs0 || String(d.sector) === fs0) && (!ft0 || d.type === ft0) && matches(d, q); });
     var counts = { active: 0, new: 0, soon: 0, old: 0, all: cdocs.length }, ppl = { active: 0, new: 0, soon: 0, old: 0, all: 0 };
     cdocs.forEach(function(d){
       var s = status(d)[0], n = (d.people || []).length;
@@ -632,27 +634,27 @@
     else if (isScoped() && counts.new && chip !== 'new') { nb.textContent = user.role === 'cctv' ? '📷 ' + counts.new + ' تصريح ساري النهارده ناقصه لقطة دخول أو خروج — اضغط هنا' : '🔔 عندك ' + counts.new + ' تصريح/تفويض جديد لسه ماطّلعتش عليه — اضغط هنا'; nb.classList.remove('hide'); nb.onclick = function(){ chip = 'new'; renderList(); }; }
     else nb.classList.add('hide');
 
-    var q = $('#q').value.trim(), fs = $('#fSec').value, ft = $('#fType').value;
-    var pool = docs;
-    if (q && foundQ && q.indexOf(foundQ) === 0) { var have = {}; docs.forEach(function(d){ have[d.id] = 1; }); pool = docs.concat(found.filter(function(d){ return !have[d.id] && groupOf(d) === group; })); }
-    var list = pool.filter(function(d){
+    // البحث بيمشي على الاختيار اللي فوق (ساري / قادم / منتهي / الكل) — مش بيخلط المنتهي مع الساري
+    var list = cdocs.filter(function(d){
       var s = status(d)[0];
-      if (!q) {
-        if (chip === 'active' && s !== 'on') return false;
-        if (chip === 'soon' && s !== 'soon') return false;
-        if (chip === 'old' && s !== 'old' && s !== 'x' && s !== 'done') return false;
-        if (chip === 'new' && !isNewFor(d)) return false;
-      }
-      return (!fs || String(d.sector) === fs) && (!ft || d.type === ft) && matches(d, q);
+      if (chip === 'active' && s !== 'on') return false;
+      if (chip === 'soon' && s !== 'soon') return false;
+      if (chip === 'old' && s !== 'old' && s !== 'x' && s !== 'done') return false;
+      if (chip === 'new' && !isNewFor(d)) return false;
+      return true;
     });
+    var rank = { on: 0, soon: 1, done: 2, old: 3, x: 4 };
     if (chip === 'active' || chip === 'soon') list.sort(function(a, b){ return a.to < b.to ? -1 : 1; });
+    else if (chip === 'all' && q) list.sort(function(a, b){ var x = rank[status(a)[0]] - rank[status(b)[0]]; return x || (a.to < b.to ? 1 : -1); });
+    var elsewhere = q && !list.length && cdocs.length;   // البحث لقى حاجة بس في اختيار تاني
     // بنعرض أول ٦٠ كارت بس (أسرع بكتير)، والباقي بزرار
     var more = list.length - shown;
     var addRep = group === 'reports' && canReport() ? '<button class="btn" id="newRep" style="width:100%;margin-bottom:10px">📞 + بلاغ جديد من الكول سنتر</button>' :
       group === 'notices' && canEdit() ? '<button class="btn" id="newNotice" style="width:100%;margin-bottom:10px">📧 + بلاغ إدارة جديد (من الإيميل)</button>' : '';
     $('#list').innerHTML = addRep + (list.length ? list.slice(0, shown).map(card).join('') +
       (more > 0 ? '<button class="btn sec" id="moreBtn" style="width:100%;margin-bottom:12px">عرض ' + Math.min(PAGE, more) + ' كمان (فاضل ' + more + ')</button>' : '')
-      : '<div class="empty">' + (q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>');
+      : '<div class="empty">' + (elsewhere ? 'مفيش نتايج هنا للبحث ده — فيه ' + cdocs.length + ' في اختيارات تانية. <button class="btn sec sm" id="seeAll">اعرض الكل</button>' : q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>');
+    if ($('#seeAll')) $('#seeAll').onclick = function(){ chip = 'all'; shown = PAGE; renderList(); };
     if ($('#newRep')) $('#newRep').onclick = function(){ reportForm(null); };
     if ($('#newNotice')) $('#newNotice').onclick = function(){ noticeForm(null); };
     if ($('#moreBtn')) $('#moreBtn').onclick = function(){ shown += PAGE; renderList(); };
