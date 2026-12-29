@@ -209,8 +209,8 @@
         <h4 style="margin:14px 0 4px" id="h-gates">البوابات اللي هيدخلوا منها</h4>
         <div class="secs" id="f-gates"><span class="muted">اختار القطاع الأول.</span></div>
         <div id="cardsBox" class="hide">
-          <h4 style="margin:14px 0 4px">🪪 البطايق والمرفقات <small class="muted">(بتظهر للبوابة علشان تطابق · بتتمسح لوحدها بعد ١٤ يوم من نهاية التصريح)</small></h4>
-          <div class="drop" id="cardDrop"><b>ارفع صور البطايق أو PDF</b> — كذا ملف مرة واحدة، أو الصق صورة بـ Ctrl+V<br><span class="muted">البرنامج بيحاول يقرا الرقم القومي والاسم من كل بطاقة ويحطهم في جدول الأشخاص</span>
+          <h4 style="margin:14px 0 4px">📎 المرفقات: بطايق، قوائم، طلبات، أي ورق <small class="muted">(بتظهر للبوابة · بتتمسح لوحدها بعد ١٤ يوم من نهاية التصريح)</small></h4>
+          <div class="drop" id="cardDrop"><b>ارفع صور أو PDF</b> — كذا ملف مرة واحدة، أو الصق صورة بـ Ctrl+V<br><span class="muted">لو المرفق بطاقة، البرنامج بيقرا الرقم القومي والاسم ويحطهم في جدول الأشخاص. أي ورق تاني بيتحفظ كصورة للمرجعية.</span>
             <input type="file" id="cardFile" accept="image/*,application/pdf" multiple class="hide"></div>
           <div class="status" id="cardSt"></div>
           <div id="cardThumbs" class="thumbs"></div>
@@ -715,7 +715,7 @@
       (d.status === 'cancelled' ? '<div class="meta" style="color:var(--bad)">اتلغى' + (d.cancelReason ? ': ' + esc(d.cancelReason) : '') + '</div>' : '') +
       '<div class="det hide" id="det-' + d.id + '"></div><div class="acts">' +
       (d.fileId ? '<button class="btn sec sm" data-a="file" data-id="' + d.id + '">📎 المرفق</button>' : '') +
-      ((d.files || []).length ? '<button class="btn sm" data-a="cards" data-id="' + d.id + '">🪪 البطايق (' + d.files.length + ')</button>' : '') +
+      ((d.files || []).length ? '<button class="btn sm" data-a="cards" data-id="' + d.id + '">' + attLabel(d.files) + '</button>' : '') +
       '<button class="btn ghost sm" data-a="det" data-id="' + d.id + '">التفاصيل</button>';
     if (d.isReport) {
       if ((user.role === 'supervisor' || user.role === 'admin') && st[0] === 'on') h += '<button class="btn sm" data-a="rclose" data-id="' + d.id + '">🚪 خرج · قفل البلاغ</button>';
@@ -1259,7 +1259,7 @@
     d.people.forEach(function(p){ edRow('p', p); }); d.vehicles.forEach(function(v){ edRow('c', v); });
     $('#f-closeExit').checked = !!d.closeOnExit;
     $('#f-days').value = String(Math.max(1, Math.min(3, days(d.from, d.to) + 1)));
-    cardFiles = (d.files || []).map(function(f){ return { id: f.id, name: f.name, mime: f.mime }; }); drawThumbs();
+    cardFiles = (d.files || []).map(function(f){ return { id: f.id, name: f.name, mime: f.mime, kind: f.kind }; }); drawThumbs();
     setHours(d.workHours); drawGates(String(d.gates || '').split(',').map(function(g){ return g.trim(); }).filter(String));
     att = d.fileId ? { fileId: d.fileId, fileName: d.fileName, fileMime: d.fileMime } : null;
     if (att) $('#scanSt').textContent = '📎 المرفق الحالي: ' + (d.fileName || '') + ' — ارفع ملف جديد لو عايز تغيّره';
@@ -1372,7 +1372,7 @@
   var cardFiles = [], cardBusy = false;
   function drawThumbs(){
     var box = $('#cardThumbs'); if (!box) return;
-    box.innerHTML = cardFiles.map(function(f, i){ return '<div class="th">' + (f.thumb ? '<img src="' + f.thumb + '">' : (/pdf/.test(f.mime) ? '📄 PDF' : '🖼️') + '<br>' + esc(String(f.name || '').slice(0, 14))) + '<button class="x" data-i="' + i + '" title="شيل">×</button></div>'; }).join('');
+    box.innerHTML = cardFiles.map(function(f, i){ return '<div class="th" title="' + (f.kind === 'id' ? 'بطاقة' : 'مرفق') + '">' + (f.thumb ? '<img src="' + f.thumb + '">' : (/pdf/.test(f.mime) ? '📄 PDF' : '🖼️') + '<br>' + esc(String(f.name || '').slice(0, 14))) + (f.kind ? '<span style="position:absolute;bottom:2px;right:2px;background:#fffd;border-radius:4px;padding:0 3px">' + (f.kind === 'id' ? '🪪' : '📄') + '</span>' : '') + '<button class="x" data-i="' + i + '" title="شيل">×</button></div>'; }).join('');
     box.querySelectorAll('.x').forEach(function(b){ b.onclick = function(){ cardFiles.splice(+b.dataset.i, 1); drawThumbs(); }; });
   }
   $('#cardDrop').onclick = function(){ $('#cardFile').click(); };
@@ -1425,13 +1425,13 @@
     files = files.filter(function(f){ return /^image\//.test(f.type) || /pdf/i.test(f.type) || /\.pdf$/i.test(f.name); });
     if (!files.length) return toast('ارفع صور أو PDF بس.');
     if (cardFiles.length + files.length > 12) return toast('أقصى حاجة ١٢ مرفق للتصريح.');
-    var st = $('#cardSt'), i = 0, found = 0, unread = 0;
+    var st = $('#cardSt'), i = 0, found = 0, unread = 0, other = 0;
     cardBusy = true; $('#saveBtn').disabled = true;
     (function next(){
       if (i >= files.length) {
         cardBusy = false; $('#saveBtn').disabled = false;
         st.className = 'status ' + (unread ? 'warn' : 'ok');
-        st.textContent = (found ? '✓ اتقرا ' + found + ' رقم قومي من البطايق — راجع جدول الأشخاص' : '📎 المرفقات اترفعت') + (unread ? ' · ⚠️ ' + unread + ' ملف ماتقريش منه رقم قومي — اكتبه بإيدك من الصورة' : '') + '.';
+        st.textContent = '📎 اترفع ' + files.length + ' ملف' + (found ? ' · 🪪 اتقرا ' + found + ' رقم قومي — راجع جدول الأشخاص' : '') + (other ? ' · 📄 ' + other + ' اتحفظ كصورة للمرجعية (مش بطاقة)' : '') + (unread ? ' · ⚠️ ' + unread + ' ماترفعش' : '') + '.';
         return;
       }
       var f = files[i++], isPdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
@@ -1461,13 +1461,18 @@
           });
       step.then(function(texts){
         var cards = []; texts.forEach(function(tx){ cards = cards.concat(readIdCards(tx)); });
-        if (!cards.length) unread++; found += mergeCards(cards);
+        var item = cardFiles[cardFiles.length - 1]; if (item) item.kind = cards.length ? 'id' : 'doc';   // مفيهوش رقم قومي ← مرفق عادي للمرجعية
+        if (!cards.length) other++; found += mergeCards(cards); drawThumbs();
       }).catch(function(e){ unread++; toast(e.message); }).then(next);
     })();
   }
+  function attLabel(fs){
+    var ids = fs.filter(function(f){ return f.kind === 'id'; }).length, oth = fs.length - ids;
+    return ids && oth ? '🪪 ' + ids + ' بطاقة + 📄 ' + oth + ' مرفق' : ids ? '🪪 البطايق (' + ids + ')' : '📎 المرفقات (' + fs.length + ')';
+  }
   function openCards(d){
-    var fs = d.files || [];
-    dialog('<div class="row" style="justify-content:space-between"><b>🪪 البطايق والمرفقات (' + fs.length + ')</b><button class="btn ghost sm" id="fx">قفل</button></div>' +
+    var fs = (d.files || []).slice().sort(function(a, b){ return (a.kind === 'id' ? 0 : 1) - (b.kind === 'id' ? 0 : 1); });   // البطايق الأول
+    dialog('<div class="row" style="justify-content:space-between"><b>' + attLabel(fs) + '</b><button class="btn ghost sm" id="fx">قفل</button></div>' +
       (d.people.length ? '<div class="tags" style="margin-top:6px">' + d.people.map(function(p){ return '<span class="tag">👤 ' + esc(p.name || '—') + (p.nid ? ' · <span dir="ltr">' + esc(p.nid) + '</span>' : '') + '</span>'; }).join('') + '</div>' : '') +
       '<div class="pv" id="fv" style="max-height:none;margin-top:8px"><p class="muted">بيحمّل...</p></div>', true);
     $('#fx').onclick = closeDialog;
@@ -1488,7 +1493,7 @@
     F.forEach(function(k){ d[k] = $('#f-' + k).value.trim(); });
     if (d.type === 'retail') d.unit = '';
     d.closeOnExit = false;   // تصاريح المحلات بتفضل سارية طول مدتها
-    d.files = d.type === 'retail' ? cardFiles.map(function(f){ return { id: f.id, name: f.name, mime: f.mime }; }) : [];
+    d.files = d.type === 'retail' ? cardFiles.map(function(f){ return { id: f.id, name: f.name, mime: f.mime, kind: f.kind || '' }; }) : [];
     if (cardBusy) { $('#ferr').textContent = 'استنى لحد ما البطايق تخلص رفع.'; return; }
     if (d.type === 'delegation') d.description = '';
     d.workHours = $('#f-wNone').checked ? '' : $('#f-wFrom').value + ' - ' + $('#f-wTo').value;

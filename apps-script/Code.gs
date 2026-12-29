@@ -545,7 +545,7 @@ function saveDoc(token, d) {
 var MAX_FILES = 12, FILES_KEEP_DAYS = 14;
 function ownFiles_(list) {
   var fid = folder_().getId();
-  return cleanList_(list, ['id', 'name', 'mime'], MAX_FILES).filter(function (f) {
+  return cleanList_(list, ['id', 'name', 'mime', 'kind'], MAX_FILES).filter(function (f) {
     try { var it = DriveApp.getFileById(f.id).getParents(); while (it.hasNext()) if (it.next().getId() === fid) return true; } catch (e) {}
     return false;
   });
