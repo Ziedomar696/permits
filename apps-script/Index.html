@@ -210,7 +210,7 @@
         <div class="secs" id="f-gates"><span class="muted">اختار القطاع الأول.</span></div>
         <div id="cardsBox" class="hide">
           <h4 style="margin:14px 0 4px">📎 المرفقات: بطايق، قوائم، طلبات، أي ورق <small class="muted">(بتظهر للبوابة · بتتمسح لوحدها بعد ١٤ يوم من نهاية التصريح)</small></h4>
-          <div class="drop" id="cardDrop"><b>ارفع صور أو PDF</b> — كذا ملف مرة واحدة، أو الصق صورة بـ Ctrl+V<br><span class="muted">لو المرفق بطاقة، البرنامج بيقرا الرقم القومي والاسم ويحطهم في جدول الأشخاص. أي ورق تاني بيتحفظ كصورة للمرجعية.</span>
+          <div class="drop" id="cardDrop"><b>ارفع صور أو PDF</b> — كذا ملف مرة واحدة، أو الصق صورة بـ Ctrl+V<br><span class="muted" id="cardHint">بتتحفظ كصور للمرجعية، والبوابة بتشوفها على الكارت.</span>
             <input type="file" id="cardFile" accept="image/*,application/pdf" multiple class="hide"></div>
           <div class="status" id="cardSt"></div>
           <div id="cardThumbs" class="thumbs"></div>
@@ -1190,6 +1190,7 @@
     $('#f-type').parentNode.classList.toggle('hide', quick);
     $('#f-from').parentNode.classList.toggle('hide', quick); $('#f-to').parentNode.classList.toggle('hide', quick);
     $('#l-days').classList.toggle('hide', !quick);
+    $('#cardHint').textContent = quick ? 'لو المرفق بطاقة، البرنامج بيحاول يقرا الرقم القومي والاسم ويحطهم في جدول الأشخاص (راجعهم). أي ورق تاني بيتحفظ كصورة.' : 'بتتحفظ كصور للمرجعية، والبوابة بتشوفها على الكارت.';
     if (quick) $('#addTitle').textContent = editingId ? 'تعديل تصريح المحل' : '🏪 تصريح محل سريع';
     // المحلات: القطاع من الأماكن التجارية بس
     var sel = $('#f-sector'), cur = sel.value, kind = retail ? 'تجاري' : '';
@@ -1425,7 +1426,7 @@
     files = files.filter(function(f){ return /^image\//.test(f.type) || /pdf/i.test(f.type) || /\.pdf$/i.test(f.name); });
     if (!files.length) return toast('ارفع صور أو PDF بس.');
     if (cardFiles.length + files.length > 12) return toast('أقصى حاجة ١٢ مرفق للتصريح.');
-    var st = $('#cardSt'), i = 0, found = 0, unread = 0, other = 0;
+    var st = $('#cardSt'), i = 0, found = 0, unread = 0, other = 0, read = isQuick();   // الإدارة: مرفقات بس من غير قراية · مشرف إعمار: بيتقري (وإنت بتراجع)
     cardBusy = true; $('#saveBtn').disabled = true;
     (function next(){
       if (i >= files.length) {
@@ -1435,12 +1436,13 @@
         return;
       }
       var f = files[i++], isPdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
-      st.className = 'status'; st.textContent = '⏳ بيرفع ويقرا ' + i + ' من ' + files.length + '...';
+      st.className = 'status'; st.textContent = '⏳ بيرفع' + (read ? ' ويقرا ' : ' ') + i + ' من ' + files.length + '...';
       var step = isPdf
         ? f.arrayBuffer().then(function(buf){
             var bytes = new Uint8Array(buf), box = document.createElement('div');
             return toB64(new Blob([bytes], { type: 'application/pdf' })).then(function(b64){ return call('uploadCard', token, b64, 'application/pdf', f.name, false); }).then(function(up){
               var item = { id: up.id, name: up.name, mime: up.mime }; cardFiles.push(item); drawThumbs();
+              if (!read) return renderPdf(bytes.slice(), box, 1).then(function(first){ if (first) { item.thumb = first.toDataURL('image/jpeg', .5); drawThumbs(); } return null; });
               // الـ PDF: لو فيه نص يتقري على طول، لو صور (اسكانر) كل صفحة بتتقري لوحدها
               return pdfText(bytes.slice()).catch(function(){ return ''; }).then(function(txt){
                 if (readIdCards(txt).length) return [txt];
@@ -1454,12 +1456,13 @@
             });
           })
         : shrink(f).then(function(b){
-            return toB64(b).then(function(b64){ return call('uploadCard', token, b64, 'image/jpeg', f.name.replace(/\.\w+$/, '') + '.jpg', true); }).then(function(up){
+            return toB64(b).then(function(b64){ return call('uploadCard', token, b64, 'image/jpeg', f.name.replace(/\.\w+$/, '') + '.jpg', read); }).then(function(up){
               cardFiles.push({ id: up.id, name: up.name, mime: up.mime, thumb: URL.createObjectURL(b) }); drawThumbs();
-              return [up.text || ''];
+              return read ? [up.text || ''] : null;
             });
           });
       step.then(function(texts){
+        if (!texts) return;   // مرفق بس
         var cards = []; texts.forEach(function(tx){ cards = cards.concat(readIdCards(tx)); });
         var item = cardFiles[cardFiles.length - 1]; if (item) item.kind = cards.length ? 'id' : 'doc';   // مفيهوش رقم قومي ← مرفق عادي للمرجعية
         if (!cards.length) other++; found += mergeCards(cards); drawThumbs();
