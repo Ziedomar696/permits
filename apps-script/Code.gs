@@ -1041,24 +1041,30 @@ function parseDoc_(text, fileName, sectors) {
     f.workHours = timeRange_(flat);
     var gm = flat.match(/البواب[ةه]\s*(?:رقم\s*)?(\d+)|gate\s*(?:no\.?\s*)?(\d+)/i);
     if (gm && MAIN_GATES.indexOf('Gate ' + (gm[1] || gm[2])) >= 0) f.gates = ['Gate ' + (gm[1] || gm[2])];
-    // كل البنود تحت العنوان (مش أول سطر بس) لحد العنوان اللي بعده
-    var STOP = /^(الغرض|المواد|تاريخ|وقت|سيكون|يرجى|يرجي|برجاء|مع\s*(خالص|التحي)|شكر|best|regards|thanks)/i;
-    var block = function (re) {
-      for (var i = 0; i < lines.length; i++) {
-        var m = lines[i].match(re); if (!m) continue;
-        var out = [], first = trimV(lines[i].slice(m.index + m[0].length));
-        if (first) out.push(first);
-        for (var j = i + 1; j < lines.length && !STOP.test(lines[j]); j++) { var v = trimV(lines[j].replace(/^[•●▪◦\-–*·]+\s*|^\d{1,2}\s*[-.)]\s+/, '')); if (v) out.push(v); }
-        return out;
+    // الوصف: كل اللي مكتوب من «الغرض» لآخر الرسالة (من غير التحية والإمضاء)، أيًا كانت العناوين اللي تحته
+    var SIGN = /^(مع\s*(خالص|التحي|الشكر)|شكر|وتفضلوا|best|regards|thanks|kind\s*regards|sent\s*from)/i;
+    var gi = -1; lines.forEach(function (l, i) { if (gi < 0 && /الغرض/.test(l)) gi = i; });
+    var body = [], purpose = '', nItems = 0;
+    if (gi >= 0) {
+      for (var j = gi; j < lines.length && !SIGN.test(lines[j]); j++) {
+        var l = lines[j].replace(/^[•●▪◦\-–*·]+\s*|^\d{1,2}\s*[-.)]\s+/, function (b) { return b ? '• ' : ''; }).trim();
+        var bullet = /^• /.test(l); l = l.replace(/^• /, '');
+        var head = l.match(/^([^:：]{2,45})[:：]\s*(.*)$/);   // أي عنوان قصير قبله «:»
+        if (!bullet && head && head[1].trim().split(/\s+/).length <= 6) {
+          var h = head[1].trim(), rest = trimV(head[2]), items = /مواد|[اأ]غراض|معدات|بنود|[اأ]صناف|حاجات|منقولات/.test(h);
+          var lbl = /الغرض|غرض/.test(h) ? 'الغرض:' : items && /(إ|ا)?خراج|خارج|خروج/.test(h) ? '📦 خروج:' : items && /(إ|ا)?دخال|داخل|دخول/.test(h) ? '📦 دخول:' : items ? '📦 ' + h + ':' : h + ':';
+          body.push(lbl + (rest ? ' ' + rest : ''));
+          if (/الغرض/.test(h) && rest) purpose = rest;
+          continue;
+        }
+        l = trimV(l); if (!l) continue;
+        if (!purpose && body.length === 1 && /^الغرض:$/.test(body[0])) { purpose = l; body[0] += ' ' + l; continue; }
+        var prev = body[body.length - 1] || '';
+        if (bullet || /^📦/.test(prev) || /^• /.test(prev)) { body.push('• ' + l); nItems++; } else body.push(l);
       }
-      return [];
-    };
-    var purpose = block(/الغرض\s*من\s*(?:الزيار[ةه]|الدخول)/).join(' · ');
-    var outM = block(/المواد\s*(?:المراد\s*)?(?:إ|ا)?خراجها|المواد\s*الخارج[ةه]/);
-    var inM = block(/المواد\s*(?:المراد\s*)?(?:إ|ا)?دخالها|المواد\s*الداخل[ةه]/);
-    var list = function (lbl, a) { return !a.length ? '' : a.length === 1 ? lbl + ' ' + a[0] : lbl.replace(/:$/, '') + ' (' + a.length + (a.length <= 10 ? ' بنود' : ' بند') + '):\n' + a.map(function (x) { return '• ' + x; }).join('\n'); };
+    }
     f.title = purpose;
-    f.description = [purpose ? 'الغرض: ' + purpose : '', list('📦 دخول:', inM), list('📦 خروج:', outM)].filter(String).join('\n');
+    f.description = body.join('\n');
   } else if (f.type === 'retail') {
     var st = after(/start\s*date/i), en = after(/end\s*date/i), tm = /(\d{1,2}:\d{2})/;
     if (tm.test(st) && tm.test(en)) f.workHours = ('0' + st.match(tm)[1]).slice(-5) + ' - ' + ('0' + en.match(tm)[1]).slice(-5);
