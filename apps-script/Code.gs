@@ -752,6 +752,7 @@ function scanFile(token, b64, mime, name, pageImg) {
     ? 'القراءة التلقائية وقفت: ' + o.error + ' — كمّل البيانات يدوي.'
     : 'مفيش كلام اتقرا من الملف. كمّل البيانات يدوي.';
   res.fields = parseDoc_(res.text, name, config_().sectors);
+  if (res.fields.type === 'retail') arabize_(res.fields);
   var us = res.fields.unit ? unitSectors_(res.fields.unit) : [];   // الوحدة معروفة في الكشف ← قطاعها هو اللي يتختار
   if (us.length === 1) res.fields.sector = us[0];
   return res;
@@ -859,6 +860,22 @@ function parseText(token, text) {
   var f = parseDoc_(text, '', config_().sectors);
   var us = f.type !== 'retail' && f.unit ? unitSectors_(f.unit) : [];
   if (us.length === 1) f.sector = us[0];
+  if (f.type === 'retail') arabize_(f);
+  return f;
+}
+/** تصاريح المحلات: السطور المكتوبة إنجليزي في الوصف بتتترجم لعربي (ترجمة جوجل المجانية جوه Apps Script)، والأصل بيفضل تحتها */
+function arabize_(f) {
+  var lines = String(f.description || '').split('\n'), idx = [];
+  lines.forEach(function (l, i) { var lat = (l.match(/[A-Za-z]/g) || []).length, ar = (l.match(/[\u0621-\u064A]/g) || []).length; if (lat >= 4 && lat > ar) idx.push(i); });
+  if (!idx.length) return f;
+  var orig = idx.map(function (i) { return lines[i]; }), tr = [];
+  try {
+    tr = LanguageApp.translate(orig.join('\n'), 'en', 'ar').split('\n');
+    if (tr.length !== orig.length) tr = orig.map(function (l) { return LanguageApp.translate(l, 'en', 'ar'); });
+  } catch (e) { return f; }
+  idx.forEach(function (i, k) { if (tr[k] && tr[k].trim()) lines[i] = tr[k].trim(); });
+  f.description = lines.join('\n') + '\n🔤 الأصل: ' + orig.join(' / ');
+  f.translated = true;
   return f;
 }
 

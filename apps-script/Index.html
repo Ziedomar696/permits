@@ -1343,7 +1343,7 @@
           pn.vehicles.forEach(function(v){ edRow('c', v); got++; });
         }
         if (got < 3) { st.className = 'status warn'; st.textContent = '⚠️ اتقرا جزء بسيط بس — كمّل الباقي يدوي.'; }
-        else { st.className = 'status ok'; st.textContent = '✓ اتقرا — راجع البيانات قبل الحفظ' + (f.sector ? '' : '. اختار القطاع.') + (f.gates && f.gates.length ? ' · البوابة: ' + f.gates.join(', ') + ' بس' : ''); }
+        else { st.className = 'status ok'; st.textContent = '✓ اتقرا — راجع البيانات قبل الحفظ' + (f.sector ? '' : '. اختار القطاع.') + (f.gates && f.gates.length ? ' · البوابة: ' + f.gates.join(', ') + ' بس' : '') + (f.translated ? ' · 🔤 الكلام الإنجليزي اتترجم لعربي في الوصف — راجع الترجمة وعدّلها لو محتاج' : ''); }
       }).catch(function(e){ if (my === pasteSeq) { st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; } });
     }, 600);
   });
