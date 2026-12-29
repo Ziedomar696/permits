@@ -385,10 +385,17 @@
     if (['admin', 'entry', 'emaar', 'supervisor', 'main_gate', 'sector_gate'].indexOf(user.role) < 0) return '';
     var t = track(d, today), h = hoursOf(d);
     var gateBtns = isGateRole() && s === 'on' && d.status !== 'cancelled';
-    if (!t.any && !gateBtns) return '';
+    if (!t.any && !gateBtns && !(d.type === 'retail' && (d.moves || []).length)) return '';
     var cell = function(m, lbl){ return m ? '<span class="tag" style="background:var(--okb)">' + lbl + ' ' + hm(m.at) + (m.gate ? ' · ' + esc(m.gate) : '') + '</span>' : '<span class="tag">' + lbl + ' —</span>'; };
     var out = '<div class="meta" style="margin-top:6px"><b>🚧 حركة النهارده</b></div><div class="tags">' +
       cell(t.mi, 'دخل القرية') + cell(t.si, 'وصل القطاع') + cell(t.so, 'خرج من القطاع') + cell(t.mo, 'خرج من القرية') + '</div>';
+    if (d.type === 'retail') {   // سجل الأيام اللي فاتت طول مدة التصريح
+      var past = {}; (d.moves || []).forEach(function(m){ if (m.day !== today) (past[m.day] = past[m.day] || []).push(m); });
+      var pd = Object.keys(past).sort().reverse();
+      if (pd.length) out += '<div class="meta" style="margin-top:4px"><b>📜 الحركة اللي فاتت</b></div><div class="tags">' + pd.slice(0, 7).map(function(day){
+        return '<span class="tag">' + fmtD(day) + ': ' + past[day].sort(function(a, b){ return a.at < b.at ? -1 : 1; }).map(function(m){ return (m.kind === 'in' ? 'دخل ' : 'خرج ') + hm(m.at) + (m.gateType === 'sector' ? ' (قطاع)' : ''); }).join(' ← ') + '</span>';
+      }).join('') + (pd.length > 7 ? '<span class="tag">+' + (pd.length - 7) + ' يوم</span>' : '') + '</div>';
+    }
     if (t.issues.length) out += '<div class="meta" style="color:var(--bad);font-weight:700">⚠️ ' + t.issues.map(esc).join(' · ') + '</div>';
     else if (t.mo && h) out += '<div class="meta" style="color:var(--ok);font-weight:700">✓ ملتزم بالمواعيد</div>';
     if (gateBtns) {
@@ -1144,7 +1151,6 @@
     var deleg = $('#f-type').value === 'delegation', retail = $('#f-type').value === 'retail';
     $('#l-desc').classList.toggle('hide', deleg);
     $('#l-unit').classList.toggle('hide', retail);
-    $('#l-close').classList.toggle('hide', !retail);
     // المحلات: القطاع من الأماكن التجارية بس
     var sel = $('#f-sector'), cur = sel.value, kind = retail ? 'تجاري' : '';
     if (sel.dataset.kind !== kind) {
@@ -1284,7 +1290,7 @@
       if (f[k] && !(k === 'type' && f[k] === 'other')) { $('#f-' + k).value = f[k]; got++; }
     });
     (f.people || []).forEach(function(p){ edRow('p', p); got++; });
-    if (f.type === 'retail') { setHours(f.workHours || ''); $('#f-closeExit').checked = !!f.closeOnExit; if (f.workHours) got++; }
+    if (f.type === 'retail') { setHours(f.workHours || ''); if (f.workHours) got++; }
     if (f.gates && f.gates.length) { drawGates(f.gates); got++; } else drawGates();
     setLabels();
     return got;
@@ -1312,7 +1318,7 @@
     var d = { id: editingId, allowDup: allowDup, people: edRead('#peopleEd'), vehicles: edRead('#carsEd') };
     F.forEach(function(k){ d[k] = $('#f-' + k).value.trim(); });
     if (d.type === 'retail') d.unit = '';
-    d.closeOnExit = d.type === 'retail' && $('#f-closeExit').checked;
+    d.closeOnExit = false;   // تصاريح المحلات بتفضل سارية طول مدتها
     if (d.type === 'delegation') d.description = '';
     d.workHours = $('#f-wNone').checked ? '' : $('#f-wFrom').value + ' - ' + $('#f-wTo').value;
     d.gates = Array.prototype.map.call(document.querySelectorAll('#f-gates input:checked'), function(i){ return i.value; });

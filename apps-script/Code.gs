@@ -424,9 +424,10 @@ function listDocs(token, opts) {
   });
   docs = docs.concat(reps);
   if (isGate_(user.role)) docs = docs.filter(function (d) { return gateSees_(user, d); });
-  var day = today_(), moveBy = {};
+  var day = today_(), moveBy = {}, allDays = {};
+  docs.forEach(function (d) { if (d.type === 'retail') allDays[d.id] = 1; });   // تصاريح المحلات: البوابة بتشوف سجل الحركة كله طول مدة التصريح
   if (MOVE_VIEWERS.indexOf(user.role) >= 0 || isGate_(user.role))
-    crows_('Moves').forEach(function (m) { if (isGate_(user.role) && m.day !== day) return; (moveBy[m.docId] = moveBy[m.docId] || []).push(moveOut_(m)); });
+    crows_('Moves').forEach(function (m) { if (isGate_(user.role) && m.day !== day && !allDays[m.docId]) return; (moveBy[m.docId] = moveBy[m.docId] || []).push(moveOut_(m)); });
   var lastBy = {};   // آخر حركة لكل مستند على البوابة الخارجية وبوابة القطاع (من كل الأيام)
   crows_('Moves').forEach(function (m) { var o = lastBy[m.docId] = lastBy[m.docId] || {}; if (!o[m.gateType] || o[m.gateType].at < m.at) o[m.gateType] = moveOut_(m); });
   var snapBy = {};
@@ -934,7 +935,6 @@ function parseDoc_(text, fileName, sectors) {
     var inM = trimV(after(/المواد\s*(?:المراد\s*)?(?:إ|ا)?دخالها|المواد\s*الداخل[ةه]/));
     f.title = purpose;
     f.description = [purpose ? 'الغرض: ' + purpose : '', inM ? '📦 دخول: ' + inM : '', outM ? '📦 خروج: ' + outM : ''].filter(String).join('\n');
-    f.closeOnExit = true;
   } else if (f.type === 'retail') {
     var st = after(/start\s*date/i), en = after(/end\s*date/i), tm = /(\d{1,2}:\d{2})/;
     if (tm.test(st) && tm.test(en)) f.workHours = ('0' + st.match(tm)[1]).slice(-5) + ' - ' + ('0' + en.match(tm)[1]).slice(-5);
@@ -991,8 +991,37 @@ function parseDoc_(text, fileName, sectors) {
   if (!f.unit) { var u = all.match(/\b[A-Z0-9]{1,5}-[A-Z0-9]{1,6}-\d{1,4}\b/i); if (u) f.unit = u[0].toUpperCase(); }
   if (!f.contact) f.contact = (t.match(/\b01[0125][\s\-]?\d{3,4}[\s\-]?\d{4}\b/) || [''])[0];
   if (f.type === 'retail' && f.from && !f.to) f.to = f.from;
-  f.sector = (f.type === 'retail' && f.unit && matchSector_(f.unit, f.type, sectors)) || matchSector_(all, f.type, sectors);
+  f.sector = (f.type === 'retail' && f.unit && (matchSector_(f.unit, f.type, sectors) || fuzzySector_(f.unit, sectors))) || matchSector_(all, f.type, sectors);
   return f;
+}
+
+/** المكان مكتوب بغلطة إملائية (Mporioum بدل Mporium): أقرب اسم أو كلمة مفتاحية لقطاع تجاري بفرق حرفين بالكتير */
+function fuzzySector_(text, sectors) {
+  var clean = function (v) { return String(v || '').toLowerCase().replace(/[^a-z\u0600-\u06FF]/g, ''); };
+  var words = String(text || '').toLowerCase().split(/[\s,()\-\/]+/).map(clean).filter(function (w) { return w.length >= 4; });
+  words.push(clean(text));
+  var best = '', bd = 99;
+  (sectors || []).forEach(function (s) {
+    if (s.kind !== 'تجاري') return;
+    String(s.keywords || '').split(',').concat([s.name]).concat(String(s.name).split(/\s+/)).map(clean).filter(function (k) { return k.length >= 4; }).forEach(function (k) {
+      words.forEach(function (w) {
+        var d = lev_(w, k), lim = Math.min(2, Math.floor(Math.min(w.length, k.length) / 4));
+        if (d <= lim && d < bd) { bd = d; best = s.id; }
+      });
+    });
+  });
+  return best;
+}
+function lev_(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  var p = [], i, j;
+  for (j = 0; j <= b.length; j++) p[j] = j;
+  for (i = 1; i <= a.length; i++) {
+    var c = [i];
+    for (j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    p = c;
+  }
+  return p[b.length];
 }
 
 var AR_MONTHS = [/يناير|january|jan\b/i, /فبراير|february|feb\b/i, /مارس|march|mar\b/i, /[اأإ]بريل|april|apr\b/i, /مايو|may\b/i, /يونيو|june|jun\b/i,
