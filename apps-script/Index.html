@@ -84,6 +84,10 @@
   .drop b{color:var(--pri)}
   .pv{margin-top:10px;max-height:460px;overflow:auto;border-radius:8px;background:#e9eef0;text-align:center}
   .pv img,.pv canvas{max-width:100%;display:block;margin:0 auto 6px}
+  .thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .thumbs .th{position:relative;width:92px;height:62px;border-radius:6px;overflow:hidden;background:#e9eef0;display:flex;align-items:center;justify-content:center;font-size:12px;text-align:center}
+  .thumbs .th img{width:100%;height:100%;object-fit:cover}
+  .thumbs .th .x{position:absolute;top:2px;left:2px;background:#000a;color:#fff;border:0;border-radius:50%;width:20px;height:20px;line-height:18px;cursor:pointer}
   .status{margin-top:8px;font-size:14px;font-weight:600}
   .status.ok{color:var(--ok)}.status.warn{color:var(--warn)}
   .ed td{padding:3px 2px}.ed input{margin:0;padding:6px}
@@ -203,10 +207,17 @@
         <label id="l-close" class="hide" style="margin-top:10px"><span style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="f-closeExit" style="width:auto;margin:0">🚪 التصريح يتقفل مع أول خروج</span></label>
         <h4 style="margin:14px 0 4px">البوابات اللي هيدخلوا منها</h4>
         <div class="secs" id="f-gates"><span class="muted">اختار القطاع الأول.</span></div>
+        <div id="cardsBox" class="hide">
+          <h4 style="margin:14px 0 4px">🪪 البطايق والمرفقات <small class="muted">(بتظهر للبوابة علشان تطابق · بتتمسح لوحدها بعد ١٤ يوم من نهاية التصريح)</small></h4>
+          <div class="drop" id="cardDrop"><b>ارفع صور البطايق أو PDF</b> — كذا ملف مرة واحدة، أو الصق صورة بـ Ctrl+V<br><span class="muted">البرنامج بيحاول يقرا الرقم القومي والاسم من كل بطاقة ويحطهم في جدول الأشخاص</span>
+            <input type="file" id="cardFile" accept="image/*,application/pdf" multiple class="hide"></div>
+          <div class="status" id="cardSt"></div>
+          <div id="cardThumbs" class="thumbs"></div>
+        </div>
         <h4 style="margin:14px 0 4px"><span id="peopleTitle">الأشخاص</span></h4>
         <table class="ed"><thead><tr><th>الاسم</th><th>رقم قومي / جواز</th><th>تليفون</th><th>الصفة</th><th></th></tr></thead><tbody id="peopleEd"></tbody></table>
         <button class="btn sec sm" id="addPerson" style="margin-top:6px">+ شخص</button>
-        <div class="hide"><h4 style="margin:14px 0 4px">العربيات</h4>
+        <div class="hide" id="carsWrap"><h4 style="margin:14px 0 4px">العربيات</h4>
         <table class="ed"><thead><tr><th>رقم اللوحة</th><th>النوع / الموديل</th><th>اللون</th><th>صاحبها</th><th></th></tr></thead><tbody id="carsEd"></tbody></table>
         <button class="btn sec sm" id="addCar" style="margin-top:6px">+ عربية</button></div>
         <label style="margin-top:14px">ملاحظات للمشرفين<textarea id="f-notes" style="min-height:50px"></textarea></label>
@@ -689,6 +700,7 @@
       (d.type === 'notice' ? '<div class="meta">👥 <b>' + d.people.length + '</b> شخص' + (d.vehicles.length ? ' · 🚗 <b>' + d.vehicles.length + '</b> عربية' : '') + ' <span class="muted">(ابحث بالاسم أو الرقم القومي أو اللوحة)</span></div>' + (d.description ? '<div class="meta" style="white-space:pre-wrap">🧰 ' + esc(d.description) + '</div>' : '') : '') +
       (d.type === 'retail' && /\n/.test(d.description || '') ? '<div class="meta" style="white-space:pre-wrap">' + esc(d.description.split('\n').slice(1).join('\n')) + '</div>' : '') +
       (!d.isReport && d.closeOnExit ? (d.status === 'closed' ? '<div class="meta" style="color:var(--ok);font-weight:700">🚪 اتقفل بالخروج ' + fmtT(d.closedAt) + (d.closedByName ? ' · ' + esc(d.closedByName) : '') + '</div>' : '<div class="meta">🚪 بيتقفل مع أول خروج</div>') : '') +
+      (d.filesGone ? '<div class="meta muted">🗑️ المرفقات اتمسحت لوحدها ' + fmtD(d.filesGone) + ' (بعد ١٤ يوم من نهاية التصريح)</div>' : '') +
       (d.periods ? '<div class="meta">🔁 <b>سجل التجديد (' + d.periods.length + ' فترات):</b> ' + d.periods.map(function(x){ var t = '<span dir="ltr">' + fmtD(x.from) + ' → ' + fmtD(x.to) + '</span>'; return x.me ? '<b style="color:var(--ok)">' + t + ' (ده)</b>' : '<span class="muted">' + t + '</span>'; }).join(' · ') + '</div>' : '') +
       (d.workHours ? '<div class="meta">🕘 مواعيد العمل: <span dir="ltr">' + esc(d.workHours) + '</span></div>' : '') +
       (d.isReport ? '' : d.gates ? '<div class="meta">🚪 البوابات: ' + esc(d.gates) + '</div>' : secGates(d.sector).length ? '<div class="meta">🚪 البوابات: ' + esc(secGates(d.sector).join(', ')) + ' <span class="muted">(بوابات القطاع)</span></div>' : '') +
@@ -698,6 +710,7 @@
       (d.status === 'cancelled' ? '<div class="meta" style="color:var(--bad)">اتلغى' + (d.cancelReason ? ': ' + esc(d.cancelReason) : '') + '</div>' : '') +
       '<div class="det hide" id="det-' + d.id + '"></div><div class="acts">' +
       (d.fileId ? '<button class="btn sec sm" data-a="file" data-id="' + d.id + '">📎 المرفق</button>' : '') +
+      ((d.files || []).length ? '<button class="btn sm" data-a="cards" data-id="' + d.id + '">🪪 البطايق (' + d.files.length + ')</button>' : '') +
       '<button class="btn ghost sm" data-a="det" data-id="' + d.id + '">التفاصيل</button>';
     if (d.isReport) {
       if ((user.role === 'supervisor' || user.role === 'admin') && st[0] === 'on') h += '<button class="btn sm" data-a="rclose" data-id="' + d.id + '">🚪 خرج · قفل البلاغ</button>';
@@ -747,6 +760,7 @@
       } else { el.classList.add('hide'); btn.textContent = 'التفاصيل'; }
     }
     if (a === 'file') openFile(d);
+    if (a === 'cards') openCards(d);
     if (a === 'snap') openFile({ fileId: btn.dataset.f, fileName: 'لقطة الكاميرا' });
     if (a === 'move') {
       var main = user.role === 'main_gate', k = btn.dataset.k;
@@ -1161,6 +1175,7 @@
     var deleg = $('#f-type').value === 'delegation', retail = $('#f-type').value === 'retail';
     $('#l-desc').classList.toggle('hide', deleg);
     $('#l-unit').classList.toggle('hide', retail);
+    $('#cardsBox').classList.toggle('hide', !retail); $('#carsWrap').classList.toggle('hide', !retail);
     // المحلات: القطاع من الأماكن التجارية بس
     var sel = $('#f-sector'), cur = sel.value, kind = retail ? 'تجاري' : '';
     if (sel.dataset.kind !== kind) {
@@ -1217,6 +1232,7 @@
     $('#pv').innerHTML = ''; $('#pv').classList.add('hide'); $('#scanSt').textContent = ''; $('#ferr').textContent = '';
     $('#addTitle').textContent = 'إضافة تصريح / تفويض'; $('#cancelEdit').classList.add('hide');
     setHours('09:00 - 17:00'); drawGates([]); $('#f-closeExit').checked = false; $('#pasteTxt').value = '';
+    cardFiles = []; drawThumbs(); $('#cardSt').textContent = '';
     $('#saveBtn').textContent = 'حفظ وإرسال للمشرفين';
     setLabels();
   }
@@ -1226,6 +1242,7 @@
     F.forEach(function(k){ $('#f-' + k).value = d[k] || ''; });
     d.people.forEach(function(p){ edRow('p', p); }); d.vehicles.forEach(function(v){ edRow('c', v); });
     $('#f-closeExit').checked = !!d.closeOnExit;
+    cardFiles = (d.files || []).map(function(f){ return { id: f.id, name: f.name, mime: f.mime }; }); drawThumbs();
     setHours(d.workHours); drawGates(String(d.gates || '').split(',').map(function(g){ return g.trim(); }).filter(String));
     att = d.fileId ? { fileId: d.fileId, fileName: d.fileName, fileMime: d.fileMime } : null;
     if (att) $('#scanSt').textContent = '📎 المرفق الحالي: ' + (d.fileName || '') + ' — ارفع ملف جديد لو عايز تغيّره';
@@ -1246,7 +1263,10 @@
   document.addEventListener('paste', function(e){
     if (view !== 'add' || !e.clipboardData) return;
     var it = Array.prototype.filter.call(e.clipboardData.items, function(i){ return i.kind === 'file'; })[0];
-    if (it) { e.preventDefault(); var f = it.getAsFile(); handleFile(new File([f], 'screenshot.png', { type: f.type })); }
+    if (it) {
+      e.preventDefault(); var f = it.getAsFile(), file = new File([f], 'screenshot.png', { type: f.type });
+      if ($('#f-type').value === 'retail' && ($('#f-party').value.trim() || $('#pasteTxt').value.trim())) addCards([file]); else handleFile(file);   // المحل متسجل خلاص ← الصورة دي بطاقة
+    }
   });
 
   function shrink(file){
@@ -1315,13 +1335,132 @@
       st.className = 'status'; st.textContent = '⏳ بيقرا الرسالة...';
       call('parseText', token, txt).then(function(f){
         if (my !== pasteSeq) return;
-        $('#peopleEd').innerHTML = '';
+        $('#peopleEd').innerHTML = ''; $('#carsEd').innerHTML = '';
         var got = applyFields(f || {});
+        if ((f || {}).type === 'retail') {   // أرقام قومية وعربيات مكتوبة في الإيميل
+          var pn = parseNotice(txt);
+          mergeCards(pn.people.filter(function(p){ return p.nid; }).map(function(p){ return { nid: p.nid, name: p.name }; }), 'من الإيميل');
+          pn.vehicles.forEach(function(v){ edRow('c', v); got++; });
+        }
         if (got < 3) { st.className = 'status warn'; st.textContent = '⚠️ اتقرا جزء بسيط بس — كمّل الباقي يدوي.'; }
         else { st.className = 'status ok'; st.textContent = '✓ اتقرا — راجع البيانات قبل الحفظ' + (f.sector ? '' : '. اختار القطاع.') + (f.gates && f.gates.length ? ' · البوابة: ' + f.gates.join(', ') + ' بس' : ''); }
       }).catch(function(e){ if (my === pasteSeq) { st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; } });
     }, 600);
   });
+
+  // ===== البطايق والمرفقات (تصاريح المحلات) =====
+  var cardFiles = [], cardBusy = false;
+  function drawThumbs(){
+    var box = $('#cardThumbs'); if (!box) return;
+    box.innerHTML = cardFiles.map(function(f, i){ return '<div class="th">' + (f.thumb ? '<img src="' + f.thumb + '">' : (/pdf/.test(f.mime) ? '📄 PDF' : '🖼️') + '<br>' + esc(String(f.name || '').slice(0, 14))) + '<button class="x" data-i="' + i + '" title="شيل">×</button></div>'; }).join('');
+    box.querySelectorAll('.x').forEach(function(b){ b.onclick = function(){ cardFiles.splice(+b.dataset.i, 1); drawThumbs(); }; });
+  }
+  $('#cardDrop').onclick = function(){ $('#cardFile').click(); };
+  $('#cardFile').onchange = function(){ addCards(Array.prototype.slice.call(this.files)); this.value = ''; };
+  $('#cardDrop').addEventListener('dragover', function(e){ e.preventDefault(); this.classList.add('over'); });
+  $('#cardDrop').addEventListener('dragleave', function(){ this.classList.remove('over'); });
+  $('#cardDrop').addEventListener('drop', function(e){ e.preventDefault(); this.classList.remove('over'); addCards(Array.prototype.slice.call(e.dataTransfer.files)); });
+  function validNid(s){ if (!/^[23]\d{13}$/.test(s)) return false; var mm = +s.slice(3, 5), dd = +s.slice(5, 7), gg = +s.slice(7, 9); return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && ((gg >= 1 && gg <= 35) || gg === 88); }
+  // نص بطاقة (أو كذا بطاقة في صورة واحدة) ← [{nid, name, expired}]
+  function readIdCards(text){
+    var t = String(text || '').replace(/[\u200e\u200f]/g, '').replace(/[٠-٩]/g, function(c){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(c); }).replace(/[۰-۹]/g, function(c){ return '۰۱۲۳۴۵۶۷۸۹'.indexOf(c); });
+    var lines = t.split(/\n/).map(function(l){ return l.replace(/\s+/g, ' ').trim(); }).filter(String);
+    var names = [], nids = [], exp = '';
+    lines.forEach(function(l, i){
+      if (/بطاق[ةه]\s*تحقيق/.test(l)) {   // الاسم: أول سطرين حروف بس بعد «بطاقة تحقيق الشخصية»
+        var got = [];
+        for (var j = i + 1; j < lines.length && j <= i + 5 && got.length < 2; j++) {
+          var x = lines[j], nm = cleanName(x);
+          if (/\d/.test(x) || /جمهوري|العربي[ةه]|بطاق/.test(x) || !nm || nm.length < 2 || nm !== x) { if (got.length) break; continue; }
+          got.push(nm);
+        }
+        if (got.length) names.push(got.join(' '));
+      }
+      var dg = l.replace(/\D/g, '');
+      for (var k = 0; k + 14 <= dg.length; k++) { var c = dg.substr(k, 14); if (validNid(c)) { if (nids.indexOf(c) < 0) nids.push(c); break; } }
+      var e = l.match(/سار[يى][ةه]\s*حت[يى]\s*(\d{4})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})/);
+      if (e) exp = e[1] + '-' + pad2(+e[2]) + '-' + pad2(+e[3]);
+    });
+    return nids.map(function(n, i){ return { nid: n, name: names[i] || '', expired: nids.length === 1 && exp && exp < today }; });
+  }
+  function nameToks(s){ return cleanName(String(s || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')).replace(/(^|\s)(عبد|ابو)\s+/g, '$1$2').split(' ').filter(String); }
+  function nameMatch(a, b){ var x = nameToks(a), y = nameToks(b); return x.length > 0 && y.length > 0 && x[0] === y[0] && x.every(function(t){ return y.indexOf(t) >= 0; }); }
+  // يدخّل البطايق في جدول الأشخاص: يكمّل الرقم القومي للاسم اللي في الإيميل، أو يضيف صف جديد
+  function mergeCards(cards, src){
+    if (!cards.length) return 0;
+    var ppl = edRead('#peopleEd'), n = 0;
+    cards.forEach(function(c){
+      var same = ppl.filter(function(p){ return p.nid === c.nid; })[0];
+      if (same) { if (c.expired) same.role = '⚠️ البطاقة منتهية'; return; }
+      var p = c.name && ppl.filter(function(p){ return !p.nid && nameMatch(p.name, c.name); })[0];
+      if (p) { p.nid = c.nid; if (nameToks(c.name).length > nameToks(p.name).length) p.name = c.name; }
+      else { p = { name: c.name, nid: c.nid, phone: '', role: src || 'من البطاقة' }; ppl.push(p); }
+      if (c.expired) p.role = '⚠️ البطاقة منتهية';
+      n++;
+    });
+    $('#peopleEd').innerHTML = ''; ppl.forEach(function(p){ edRow('p', p); });
+    return n;
+  }
+  function addCards(files){
+    files = files.filter(function(f){ return /^image\//.test(f.type) || /pdf/i.test(f.type) || /\.pdf$/i.test(f.name); });
+    if (!files.length) return toast('ارفع صور أو PDF بس.');
+    if (cardFiles.length + files.length > 12) return toast('أقصى حاجة ١٢ مرفق للتصريح.');
+    var st = $('#cardSt'), i = 0, found = 0, unread = 0;
+    cardBusy = true; $('#saveBtn').disabled = true;
+    (function next(){
+      if (i >= files.length) {
+        cardBusy = false; $('#saveBtn').disabled = false;
+        st.className = 'status ' + (unread ? 'warn' : 'ok');
+        st.textContent = (found ? '✓ اتقرا ' + found + ' رقم قومي من البطايق — راجع جدول الأشخاص' : '📎 المرفقات اترفعت') + (unread ? ' · ⚠️ ' + unread + ' ملف ماتقريش منه رقم قومي — اكتبه بإيدك من الصورة' : '') + '.';
+        return;
+      }
+      var f = files[i++], isPdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
+      st.className = 'status'; st.textContent = '⏳ بيرفع ويقرا ' + i + ' من ' + files.length + '...';
+      var step = isPdf
+        ? f.arrayBuffer().then(function(buf){
+            var bytes = new Uint8Array(buf), box = document.createElement('div');
+            return toB64(new Blob([bytes], { type: 'application/pdf' })).then(function(b64){ return call('uploadCard', token, b64, 'application/pdf', f.name, false); }).then(function(up){
+              var item = { id: up.id, name: up.name, mime: up.mime }; cardFiles.push(item); drawThumbs();
+              // الـ PDF: لو فيه نص يتقري على طول، لو صور (اسكانر) كل صفحة بتتقري لوحدها
+              return pdfText(bytes.slice()).catch(function(){ return ''; }).then(function(txt){
+                if (readIdCards(txt).length) return [txt];
+                return renderPdf(bytes.slice(), box, 10).then(function(first){
+                  if (first) { item.thumb = first.toDataURL('image/jpeg', .5); drawThumbs(); }
+                  var cs = Array.prototype.slice.call(box.querySelectorAll('canvas')), outT = [], ch = Promise.resolve();
+                  cs.forEach(function(c){ ch = ch.then(function(){ return call('ocrImage', token, canvasB64(c)); }).then(function(r){ outT.push(r.text || ''); }); });
+                  return ch.then(function(){ return outT; });
+                });
+              });
+            });
+          })
+        : shrink(f).then(function(b){
+            return toB64(b).then(function(b64){ return call('uploadCard', token, b64, 'image/jpeg', f.name.replace(/\.\w+$/, '') + '.jpg', true); }).then(function(up){
+              cardFiles.push({ id: up.id, name: up.name, mime: up.mime, thumb: URL.createObjectURL(b) }); drawThumbs();
+              return [up.text || ''];
+            });
+          });
+      step.then(function(texts){
+        var cards = []; texts.forEach(function(tx){ cards = cards.concat(readIdCards(tx)); });
+        if (!cards.length) unread++; found += mergeCards(cards);
+      }).catch(function(e){ unread++; toast(e.message); }).then(next);
+    })();
+  }
+  function openCards(d){
+    var fs = d.files || [];
+    dialog('<div class="row" style="justify-content:space-between"><b>🪪 البطايق والمرفقات (' + fs.length + ')</b><button class="btn ghost sm" id="fx">قفل</button></div>' +
+      (d.people.length ? '<div class="tags" style="margin-top:6px">' + d.people.map(function(p){ return '<span class="tag">👤 ' + esc(p.name || '—') + (p.nid ? ' · <span dir="ltr">' + esc(p.nid) + '</span>' : '') + '</span>'; }).join('') + '</div>' : '') +
+      '<div class="pv" id="fv" style="max-height:none;margin-top:8px"><p class="muted">بيحمّل...</p></div>', true);
+    $('#fx').onclick = closeDialog;
+    var box = $('#fv'), ch = Promise.resolve(), first = true;
+    fs.forEach(function(f){
+      ch = ch.then(function(){ return call('getFile', token, f.id); }).then(function(r){
+        var b = $('#fv'); if (!b) return; if (first) { b.innerHTML = ''; first = false; }
+        var bytes = b64ToBytes(r.b64);
+        if (/pdf/.test(r.mime)) return renderPdf(bytes, b, 10);
+        var img = document.createElement('img'); img.src = URL.createObjectURL(new Blob([bytes], { type: r.mime })); b.appendChild(img);
+      }).catch(function(e){ var b = $('#fv'); if (b) b.insertAdjacentHTML('beforeend', '<p class="err">' + esc(e.message) + '</p>'); });
+    });
+  }
 
   $('#saveBtn').onclick = function(){ save(false); };
   function save(allowDup){
@@ -1329,6 +1468,8 @@
     F.forEach(function(k){ d[k] = $('#f-' + k).value.trim(); });
     if (d.type === 'retail') d.unit = '';
     d.closeOnExit = false;   // تصاريح المحلات بتفضل سارية طول مدتها
+    d.files = d.type === 'retail' ? cardFiles.map(function(f){ return { id: f.id, name: f.name, mime: f.mime }; }) : [];
+    if (cardBusy) { $('#ferr').textContent = 'استنى لحد ما البطايق تخلص رفع.'; return; }
     if (d.type === 'delegation') d.description = '';
     d.workHours = $('#f-wNone').checked ? '' : $('#f-wFrom').value + ' - ' + $('#f-wTo').value;
     d.gates = Array.prototype.map.call(document.querySelectorAll('#f-gates input:checked'), function(i){ return i.value; });

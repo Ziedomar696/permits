@@ -18,7 +18,7 @@ var SCHEMA = {
   Sectors: ['id', 'name', 'kind', 'keywords', 'gates'],
   Docs: ['id', 'createdAt', 'createdBy', 'createdByName', 'type', 'refNo', 'sector', 'unit', 'party', 'contact',
     'from', 'to', 'title', 'description', 'labor', 'people', 'vehicles', 'fileId', 'fileName', 'fileMime',
-    'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates', 'closeOnExit', 'closedAt', 'closedBy', 'closedByName'],
+    'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates', 'closeOnExit', 'closedAt', 'closedBy', 'closedByName', 'files', 'filesGone'],
   Acks: ['docId', 'username', 'name', 'at'],
   Snaps: ['id', 'docId', 'day', 'kind', 'fileId', 'at', 'by', 'byName'],
   Moves: ['id', 'docId', 'day', 'gateType', 'gate', 'kind', 'at', 'by', 'byName'],
@@ -407,7 +407,8 @@ function listDocs(token, opts) {
   var user = session_(token);
   opts = opts || {};
   var stamp = ver_() + '|' + today_() + '|' + Math.floor(Date.now() / 600000);   // كل ١٠ دقايق بيتحدث (البلاغات اللي مدتها بتخلص)
-  if (opts.ver && opts.ver === stamp && !opts.q) return { same: true, ver: stamp };   // مفيش جديد: رد سريع من غير ما نقرا أي شيت
+  if (opts.ver && opts.ver === stamp && !opts.q) return { same: true, ver: stamp };
+  try { purgeOldFiles_(); } catch (e) {}   // مفيش جديد: رد سريع من غير ما نقرا أي شيت
   var keepFrom = Utilities.formatDate(new Date(Date.now() - (opts.days || 60) * 864e5), TZ, 'yyyy-MM-dd');
   var docs;
   if (opts.q) {   // بحث في كل الداتا (القديمة كمان)
@@ -469,6 +470,7 @@ function listDocs(token, opts) {
       o.last = lastBy[d.id] || {};
       if (!d.isReport && isWork_(d.type)) { var rw = renew[renewKey_(d)] || []; if (rw.length > 1) o.periods = rw.map(function (x) { return { from: x.from, to: x.to, me: x.id === d.id }; }).sort(function (a, b) { return a.from < b.from ? -1 : a.from > b.from ? 1 : (a.to < b.to ? -1 : 1); }); }
       if (d.isReport) { o.isReport = true; o.expiresAt = d.expiresAt; o.closedAt = d.closedAt; o.closedByName = d.closedByName; o.closeNote = d.closeNote; }
+      o.files = parseJson_(d.files);
       o.people = parseJson_(d.people); o.vehicles = parseJson_(d.vehicles); o.snaps = SNAP_VIEWERS.indexOf(user.role) >= 0 ? (snapBy[d.id] || []) : []; o.moves = moveBy[d.id] || [];
       if (user.role === 'supervisor') o.acked = mine.some(function (a) { return a.username === user.username; });
       else {
@@ -512,6 +514,7 @@ function saveDoc(token, d) {
       fileId: clean_(d.fileId, 120), fileName: clean_(d.fileName, 150), fileMime: clean_(d.fileMime, 60),
       notes: clean_(d.notes, 500), updatedAt: now_(),
       closeOnExit: d.closeOnExit ? '1' : '',
+      files: JSON.stringify(ownFiles_(d.files)),
       workHours: clean_(d.workHours, 40), gates: (Array.isArray(d.gates) ? d.gates : String(d.gates || '').split(',')).map(function (g) { return clean_(g, 60); }).filter(String).slice(0, 20).join(', ')
     };
     if (d.id) {
@@ -535,6 +538,50 @@ function saveDoc(token, d) {
     row.createdBy = user.username; row.createdByName = user.name; row.status = 'active';
     append_('Docs', row);
     return { id: row.id };
+  });
+}
+
+/** المرفقات الإضافية (البطايق وغيرها): بس الملفات اللي اترفعت من البرنامج نفسه (في فولدر المرفقات) */
+var MAX_FILES = 12, FILES_KEEP_DAYS = 14;
+function ownFiles_(list) {
+  var fid = folder_().getId();
+  return cleanList_(list, ['id', 'name', 'mime'], MAX_FILES).filter(function (f) {
+    try { var it = DriveApp.getFileById(f.id).getParents(); while (it.hasNext()) if (it.next().getId() === fid) return true; } catch (e) {}
+    return false;
+  });
+}
+/** رفع بطاقة / مرفق لتصريح، ولو صورة بيتقري (عشان الرقم القومي والاسم) */
+function uploadCard(token, b64, mime, name, doOcr) {
+  var user = session_(token);
+  need_(user, ['admin', 'entry']);
+  mime = String(mime || '');
+  if (!/^image\/|^application\/pdf$/.test(mime)) throw new Error('ارفع صورة أو PDF بس.');
+  var blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, clean_(name || 'card', 150));
+  var f = folder_().createFile(blob), res = { id: f.getId(), name: f.getName(), mime: mime, text: '' };
+  if (doOcr && /^image\//.test(mime)) { var o = ocr_(blob); res.text = o.text; res.warning = o.error || ''; }
+  return res;
+}
+/** قراية صورة من غير ما تتحفظ (صفحات PDF البطايق) */
+function ocrImage(token, b64) {
+  need_(session_(token), ['admin', 'entry']);
+  var o = ocr_(Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', 'page.jpg'));
+  return { text: o.text, warning: o.error || '' };
+}
+/** تصاريح المحلات: مرفقاتها (البطايق والصور) بتتمسح لوحدها بعد ١٤ يوم من نهاية التصريح، والتصريح نفسه بيفضل أرشيف. مرة في اليوم. */
+function purgeOldFiles_() {
+  var p = PropertiesService.getScriptProperties(), day = today_();
+  if (p.getProperty('FILES_CLEAN') === day) return;
+  p.setProperty('FILES_CLEAN', day);
+  var lim = Utilities.formatDate(new Date(Date.now() - FILES_KEEP_DAYS * 864e5), TZ, 'yyyy-MM-dd'), n = 0;
+  withLock_(function () {
+    rows_('Docs').forEach(function (d) {
+      if (d.type !== 'retail' || !(d.to < lim) || n >= 40) return;
+      var fs = parseJson_(d.files); if (d.fileId) fs.push({ id: d.fileId });
+      if (!fs.length) return;
+      fs.forEach(function (f) { try { DriveApp.getFileById(f.id).setTrashed(true); } catch (e) {} });
+      d.files = '[]'; d.fileId = ''; d.fileName = ''; d.fileMime = ''; d.filesGone = day;
+      update_('Docs', d._row, d); n++;
+    });
   });
 }
 
@@ -875,7 +922,7 @@ function getFile(token, fileId) {
   if (Object.keys(snapDocs).length && SNAP_VIEWERS.indexOf(user.role) < 0) throw new Error('مالكش صلاحية على الملف ده.');
   // لازم الملف يكون مرفق تصريح أو لقطة كاميرا، والمستخدم يقدر يشوف التصريح ده
   var ok = rows_('Docs').concat(rows_('Reports').map(repAsDoc_)).some(function (d) {
-    return (d.fileId === fileId || snapDocs[d.id]) && canSee_(user, d) && (!isGate_(user.role) || gateSees_(user, d));
+    return (d.fileId === fileId || snapDocs[d.id] || String(d.files || '').indexOf(fileId) >= 0 && parseJson_(d.files).some(function (x) { return x.id === fileId; })) && canSee_(user, d) && (!isGate_(user.role) || gateSees_(user, d));
   });
   if (!ok) throw new Error('مالكش صلاحية على الملف ده.');
   var f = DriveApp.getFileById(fileId), b = f.getBlob();
@@ -948,7 +995,8 @@ function parseDoc_(text, fileName, sectors) {
     f.contact = after(/contact\s*no\.?/i);
     f.from = dateOf(after(/start\s*date/i));
     f.to = dateOf(after(/end\s*date/i));
-    f.description = after(/^description/i);
+    var di = -1; lines.forEach(function (l, i) { if (di < 0 && /^description\b/i.test(l)) di = i; });   // الوصف: كل اللي بعد Description
+    f.description = di >= 0 ? [lines[di].replace(/^description\s*[:：]?\s*/i, '')].concat(lines.slice(di + 1)).filter(String).join('\n') : '';
   } else if (f.type === 'unit') {
     f.party = after(/client\s*name/i);
     f.unit = after(/unit\s*number/i);
@@ -994,6 +1042,7 @@ function parseDoc_(text, fileName, sectors) {
   if (!f.unit) { var u = all.match(/\b[A-Z0-9]{1,5}-[A-Z0-9]{1,6}-\d{1,4}\b/i); if (u) f.unit = u[0].toUpperCase(); }
   if (!f.contact) f.contact = (t.match(/\b01[0125][\s\-]?\d{3,4}[\s\-]?\d{4}\b/) || [''])[0];
   if (f.type === 'retail' && f.from && !f.to) f.to = f.from;
+  if (f.type === 'retail' && !f.people.length) f.people = namesFrom_(t).map(function (n) { return { name: n, nid: '', phone: '', role: '' }; });
   f.sector = (f.type === 'retail' && f.unit && (matchSector_(f.unit, f.type, sectors) || fuzzySector_(f.unit, sectors))) || matchSector_(all, f.type, sectors);
   return f;
 }
@@ -1025,6 +1074,17 @@ function lev_(a, b) {
     p = c;
   }
   return p[b.length];
+}
+
+/** أسماء جوه الكلام: «ا. عبد الرحمن محمد/ ا/ احمد طه» أو سطور مترقمة «1- محمد احمد» */
+function namesFrom_(t) {
+  var out = [], add = function (n) { n = String(n || '').replace(/\s+/g, ' ').trim(); var w = n.split(' ').length; if (w >= 2 && w <= 6 && out.indexOf(n) < 0 && !/مرفق|البطاق|برجاء|السماح|الجرد|الفرع|تصريح/.test(n)) out.push(n); };
+  var W = '(?!(?:ا|أ|م)\\s*[\\/.])[\\u0621-\\u064A]+';
+  var re = new RegExp('(?:^|[\\s\\/،,\\-])\\s*(?:ا|أ|الاستاذ|الأستاذ|السيد|م)\\s*[\\/.]\\s*(' + W + '(?:[ \\t]+' + W + '){0,5})', 'gm'), m;
+  while ((m = re.exec(t))) add(m[1]);
+  var re2 = /^\s*\d{1,2}\s*[-.)]\s*([\u0621-\u064A]+(?:[ \t]+[\u0621-\u064A]+){1,5})\s*$/gm;
+  while ((m = re2.exec(t))) add(m[1]);
+  return out.slice(0, 40);
 }
 
 var AR_MONTHS = [/يناير|january|jan\b/i, /فبراير|february|feb\b/i, /مارس|march|mar\b/i, /[اأإ]بريل|april|apr\b/i, /مايو|may\b/i, /يونيو|june|jun\b/i,
