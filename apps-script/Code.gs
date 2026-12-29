@@ -1076,7 +1076,8 @@ function parseDoc_(text, fileName, sectors) {
     f.from = dateOf(after(/start\s*date/i));
     f.to = dateOf(after(/end\s*date/i));
     var di = -1; lines.forEach(function (l, i) { if (di < 0 && /^description\b/i.test(l)) di = i; });   // الوصف: كل اللي بعد Description
-    f.description = di >= 0 ? [lines[di].replace(/^description\s*[:：]?\s*/i, '')].concat(lines.slice(di + 1)).filter(String).join('\n') : '';
+    var dEnd = lines.length; for (var q = di + 1; di >= 0 && q < lines.length; q++) if (/^(مع\s*(خالص|التحي|الشكر)|شكر|best|regards|thanks|kind\s*regards|sent\s*from|approval\s*comment|calculation)/i.test(lines[q])) { dEnd = q; break; }
+    f.description = di >= 0 ? [lines[di].replace(/^description\s*[:：]?\s*/i, '')].concat(lines.slice(di + 1, dEnd)).filter(String).join('\n') : '';
   } else if (f.type === 'unit') {
     f.party = after(/client\s*name/i);
     f.unit = after(/unit\s*number/i);
