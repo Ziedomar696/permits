@@ -18,7 +18,7 @@ var SCHEMA = {
   Sectors: ['id', 'name', 'kind', 'keywords', 'gates'],
   Docs: ['id', 'createdAt', 'createdBy', 'createdByName', 'type', 'refNo', 'sector', 'unit', 'party', 'contact',
     'from', 'to', 'title', 'description', 'labor', 'people', 'vehicles', 'fileId', 'fileName', 'fileMime',
-    'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates'],
+    'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates', 'closeOnExit', 'closedAt', 'closedBy', 'closedByName'],
   Acks: ['docId', 'username', 'name', 'at'],
   Snaps: ['id', 'docId', 'day', 'kind', 'fileId', 'at', 'by', 'byName'],
   Moves: ['id', 'docId', 'day', 'gateType', 'gate', 'kind', 'at', 'by', 'byName'],
@@ -507,6 +507,7 @@ function saveDoc(token, d) {
       vehicles: JSON.stringify(cleanList_(d.vehicles, ['plate', 'model', 'color', 'owner'], d.type === 'notice' ? 200 : 15)),
       fileId: clean_(d.fileId, 120), fileName: clean_(d.fileName, 150), fileMime: clean_(d.fileMime, 60),
       notes: clean_(d.notes, 500), updatedAt: now_(),
+      closeOnExit: d.closeOnExit ? '1' : '',
       workHours: clean_(d.workHours, 40), gates: (Array.isArray(d.gates) ? d.gates : String(d.gates || '').split(',')).map(function (g) { return clean_(g, 60); }).filter(String).slice(0, 20).join(', ')
     };
     if (d.id) {
@@ -519,6 +520,11 @@ function saveDoc(token, d) {
     if (row.refNo) {
       var dup = rows_('Docs').filter(function (x) { return x.refNo === row.refNo && x.type === row.type && x.status !== 'cancelled'; })[0];
       if (dup && !d.allowDup) throw new Error('DUP:' + row.refNo);
+    }
+    if (!row.refNo && row.type === 'retail' && !d.allowDup) {   // تصريح محل من غير رقم: نفس المحل والتواريخ والوصف = متكرر
+      var key = norm_(row.party + '|' + row.description);
+      var dup2 = rows_('Docs').filter(function (x) { return x.type === 'retail' && x.status !== 'cancelled' && x.from === row.from && x.to === row.to && norm_(x.party + '|' + x.description) === key; })[0];
+      if (dup2) throw new Error('DUP:' + (row.party || 'تصريح محل'));
     }
     row.id = Utilities.getUuid().slice(0, 8);
     row.createdAt = row.updatedAt;
@@ -745,7 +751,7 @@ function gateSees_(user, d) {
     if (d.status !== 'open' || new Date(d.expiresAt).getTime() <= Date.now()) return false;
     if (user.role === 'sector_gate') return String(d.sector) === sectorOfGate_(user.gate) || isAllSector_(d.sector);
     if (!d.gates) return true;
-  } else if (d.status === 'cancelled' || d.from > day || d.to < day) return false;
+  } else if (d.status === 'cancelled' || d.status === 'closed' || d.from > day || d.to < day) return false;
   if (user.role === 'sector_gate' && String(d.sector) !== sectorOfGate_(user.gate) && !isAllSector_(d.sector)) return false;
   var list = String(d.gates || sectorGatesOf_(d.sector)).split(',').map(function (g) { return g.trim(); }).filter(String);
   if (!list.length) return true;
@@ -780,8 +786,29 @@ function recordMove(token, docId, kind) {
     append_('Moves', m);
     if (f.rep && kind === 'out') closeRep_(f.rep, user, user.gate, '');   // البلاغ بيتقفل مع أول خروج
     var o = moveOut_(m); if (f.rep && kind === 'out') o.closed = true;
+    // تصريح محل «يتقفل مع أول خروج»: بيتقفل بخروج البوابة الخارجية (أو بوابة القطاع لو التصريح مالوش بوابة خارجية)
+    if (!f.rep && kind === 'out' && d.closeOnExit && (gt === 'main' || !hasMainGate_(d))) {
+      d.status = 'closed'; d.closedAt = m.at; d.closedBy = user.username; d.closedByName = user.name;
+      update_('Docs', d._row, d);
+      o.closed = true;
+    }
     return o;
   });
+}
+
+function hasMainGate_(d) {
+  var list = String(d.gates || sectorGatesOf_(d.sector)).split(',').map(function (g) { return g.trim(); }).filter(String);
+  return !list.length || list.some(function (g) { return MAIN_GATES.indexOf(g) >= 0; });
+}
+/** نص إيميل ملصوق (تصريح محل أو غيره) ← نفس قراية الملفات */
+function parseText(token, text) {
+  var user = session_(token);
+  need_(user, ['admin', 'entry']);
+  text = String(text || '').slice(0, 20000);
+  var f = parseDoc_(text, '', config_().sectors);
+  var us = f.type !== 'retail' && f.unit ? unitSectors_(f.unit) : [];
+  if (us.length === 1) f.sector = us[0];
+  return f;
 }
 
 /** آخر حركة لمستند على نوع بوابات (main / sector) */
@@ -859,13 +886,15 @@ function parseDoc_(text, fileName, sectors) {
   var lines = t.split(/\n/).map(function (l) { return l.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
   var f = { type: 'other', refNo: '', unit: '', party: '', contact: '', from: '', to: '', title: '', description: '', labor: '', sector: '', people: [], vehicles: [] };
 
-  if (/retail\s*permit|store\s*name|msa\s*location|\bRP-\d+/i.test(all)) f.type = 'retail';
+  var arMsg = /تصريح\s*(ال)?دخول|المواد\s*المراد|الغرض\s*من\s*الزيار/.test(all) && !/store\s*name|msa\s*location/i.test(all);
+  if (/retail\s*permit|store\s*name|msa\s*location|\bRP-\d+/i.test(all) || arMsg) f.type = 'retail';
   else if (/خطاب\s*تفويض|افوض|أفوض|اﻓﻮض|delegation/i.test(all)) f.type = 'delegation';
   else if (/PKG\s*#?\s*\d+|projects?\s*department|مدير\s*مشروع/i.test(all)) f.type = 'project';
   else if (/[إا]دار[ةه]\s*المرافق|عمل\s*مؤقت/.test(all)) f.type = 'facility';
   else if (/work\s*permit\s*subject|client\s*name|number\s*of\s*labou?r/i.test(all)) f.type = 'unit';
 
   var NEXT_LABEL = /\s+(?=تاريخ\s*(البد|الانتهاء)|[اأ]سم\s*(الشرك|المهندس)|رقم\s*(تليفون|المحمول)|وصف\s*العمل|المكان\s*بالتفصيل|ورقمها)/;
+  var FORM_LABEL = /^(document\s*number|unique\s*id|form\s*name|email|project|store\s*name|approval\s*comment|msa\s*location|list\s*of\s*retail|contact\s*no|start\s*date|end\s*date|calculation|description)\b/i;
   function after(re) {
     for (var i = 0; i < lines.length; i++) {
       var m = lines[i].match(re);
@@ -874,7 +903,7 @@ function parseDoc_(text, fileName, sectors) {
         v = v.split(NEXT_LABEL)[0].trim();
         if (v) return v;
         var nx = (lines[i + 1] || '').replace(/[.\-_…]{3,}/g, '').trim();
-        if (nx && !/:\s*$/.test(nx)) return nx;
+        if (nx && !/:\s*$/.test(nx) && !FORM_LABEL.test(nx)) return nx;
       }
     }
     return '';
@@ -887,7 +916,28 @@ function parseDoc_(text, fileName, sectors) {
     return '';
   }
 
-  if (f.type === 'retail') {
+  if (f.type === 'retail' && arMsg) {
+    // رسالة: «يرجى إصدار تصريح دخول للرقم 1980 لدخول "ذا هب" ... البوابة رقم 4 ... الغرض ... المواد المراد إخراجها»
+    var flat = lines.join(' ');
+    var trimV = function (v) { return String(v || '').replace(/^[\s:：\-]+|[\s.،,:]+$/g, '').trim(); };
+    var pm = flat.match(/(?:للرقم|لمحل|للمحل|المحل)\s*(?:رقم\s*)?["«“]?\s*([^\s"»”(،,.]+)/);
+    if (pm) f.party = pm[1];
+    var lm = flat.match(/(?:لدخول|للدخول)\s*["«“]?([^"»”(.،\n]+?)["»”]?\s*(?:\(([^)]+)\))?(?=[.،,]|\s*$|\s+(?:تاريخ|يوم|من|في))/);
+    if (lm) f.unit = trimV(lm[1] + (lm[2] ? ' (' + lm[2] + ')' : ''));
+    var ds = arDates_(flat);
+    if (ds[0]) { f.from = ds[0]; f.to = ds[ds.length - 1]; }
+    f.workHours = timeRange_(flat);
+    var gm = flat.match(/البواب[ةه]\s*(?:رقم\s*)?(\d+)|gate\s*(?:no\.?\s*)?(\d+)/i);
+    if (gm && MAIN_GATES.indexOf('Gate ' + (gm[1] || gm[2])) >= 0) f.gates = ['Gate ' + (gm[1] || gm[2])];
+    var purpose = trimV(after(/الغرض\s*من\s*الزيار[ةه]/));
+    var outM = trimV(after(/المواد\s*(?:المراد\s*)?(?:إ|ا)?خراجها|المواد\s*الخارج[ةه]/));
+    var inM = trimV(after(/المواد\s*(?:المراد\s*)?(?:إ|ا)?دخالها|المواد\s*الداخل[ةه]/));
+    f.title = purpose;
+    f.description = [purpose ? 'الغرض: ' + purpose : '', inM ? '📦 دخول: ' + inM : '', outM ? '📦 خروج: ' + outM : ''].filter(String).join('\n');
+    f.closeOnExit = true;
+  } else if (f.type === 'retail') {
+    var st = after(/start\s*date/i), en = after(/end\s*date/i), tm = /(\d{1,2}:\d{2})/;
+    if (tm.test(st) && tm.test(en)) f.workHours = ('0' + st.match(tm)[1]).slice(-5) + ' - ' + ('0' + en.match(tm)[1]).slice(-5);
     f.refNo = (all.match(/RP-\d+/i) || [''])[0].toUpperCase();
     f.party = after(/store\s*name/i);
     f.unit = after(/msa\s*location/i);
@@ -940,12 +990,43 @@ function parseDoc_(text, fileName, sectors) {
   if (f.from && f.to && f.to < f.from) { var x = f.from; f.from = f.to; f.to = x; }
   if (!f.unit) { var u = all.match(/\b[A-Z0-9]{1,5}-[A-Z0-9]{1,6}-\d{1,4}\b/i); if (u) f.unit = u[0].toUpperCase(); }
   if (!f.contact) f.contact = (t.match(/\b01[0125][\s\-]?\d{3,4}[\s\-]?\d{4}\b/) || [''])[0];
-  f.sector = matchSector_(all, f.type, sectors);
+  if (f.type === 'retail' && f.from && !f.to) f.to = f.from;
+  f.sector = (f.type === 'retail' && f.unit && matchSector_(f.unit, f.type, sectors)) || matchSector_(all, f.type, sectors);
   return f;
 }
 
+var AR_MONTHS = [/يناير|january|jan\b/i, /فبراير|february|feb\b/i, /مارس|march|mar\b/i, /[اأإ]بريل|april|apr\b/i, /مايو|may\b/i, /يونيو|june|jun\b/i,
+  /يوليو|july|jul\b/i, /[اأ]غسطس|august|aug\b/i, /سبتمبر|september|sep\b/i, /[اأ]كتوبر|october|oct\b/i, /نوفمبر|november|nov\b/i, /ديسمبر|december|dec\b/i];
+/** كل التواريخ في الكلام: «29 ديسمبر 2026» أو 29/12/2026 */
+function arDates_(t) {
+  var out = [], re = /(\d{1,2})\s*(?:من\s*)?([\u0600-\u06FFa-z]+)\s*,?\s*(\d{4})|(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4})|(\d{4})-(\d{2})-(\d{2})/gi, m;
+  while ((m = re.exec(t))) {
+    var y, mo, d;
+    if (m[1]) { mo = -1; AR_MONTHS.forEach(function (r, i) { if (mo < 0 && r.test(m[2])) mo = i + 1; }); if (mo < 0) continue; y = m[3]; d = m[1]; }
+    else if (m[4]) { d = m[4]; mo = m[5]; y = m[6]; }
+    else { y = m[7]; mo = m[8]; d = m[9]; }
+    var s = y + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2);
+    if (out.indexOf(s) < 0) out.push(s);
+  }
+  return out.sort();
+}
+/** «من الساعة 9:00 صباحاً حتى الساعة 10:00 مساءً» ← 09:00 - 22:00 */
+function timeRange_(t) {
+  var P = '(\\d{1,2})(?::(\\d{2}))?\\s*(صباح[اًا]*|مساء[ًا]*|ظهر[اًا]*|عصر[اًا]*|بالليل|ليل[اًا]*|ص|م|am|pm)?(?=[\\s.،,]|$)';
+  var m = t.match(new RegExp('(?:من\\s*)?(?:الساع[ةه]\\s*)?' + P + '\\s*(?:حت[يى]|إل[يى]|ال[يى]|لحد|لغاي[ةه]|-|–)\\s*(?:الساع[ةه]\\s*)?' + P, 'i'));
+  if (!m) return '';
+  function hh(h, mi, ap) {
+    h = +h; ap = String(ap || '').toLowerCase();
+    if (/^(مساء|ظهر|عصر|بالليل|ليل|م$|pm)/.test(ap) && h < 12) h += 12;
+    if (/^(صباح|ص$|am)/.test(ap) && h === 12) h = 0;
+    return h > 23 ? '' : ('0' + h).slice(-2) + ':' + (mi || '00');
+  }
+  var a = hh(m[1], m[2], m[3]), b = hh(m[4], m[5], m[6]);
+  return a && b ? a + ' - ' + b : '';
+}
+
 function matchSector_(text, type, sectors) {
-  var low = ' ' + String(text || '').toLowerCase().replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ') + ' ';
+  var low = ' ' + String(text || '').toLowerCase().replace(/[_\-]+/g, ' ').replace(/ذا\s*هب|الهب|ذا\s*هاب/g, ' the hub hub ').replace(/\s+/g, ' ') + ' ';
   var best = '', score = 0;
   (sectors || []).forEach(function (s) {
     String(s.keywords || '').split(',').concat([s.name]).forEach(function (k) {

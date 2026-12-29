@@ -178,6 +178,7 @@
           <span class="muted">أو الصق سكرين شوت بـ Ctrl+V — أو اكتب البيانات يدوي تحت</span>
           <input type="file" id="file" accept="image/*,application/pdf" class="hide">
         </div>
+        <textarea id="pasteTxt" dir="auto" style="margin-top:10px;min-height:70px" placeholder="📋 أو الصق نص الإيميل هنا (تصريح محل: الفورم أو الرسالة) — البيانات هتتملا لوحدها"></textarea>
         <div class="status" id="scanSt"></div>
         <div class="pv hide" id="pv"></div>
       </div>
@@ -199,6 +200,7 @@
           <label class="full hide">الموضوع / نوع التصريح<input id="f-title"></label>
           <label class="full" id="l-desc">الوصف<textarea id="f-description"></textarea></label>
         </div>
+        <label id="l-close" class="hide" style="margin-top:10px"><span style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="f-closeExit" style="width:auto;margin:0">🚪 التصريح يتقفل مع أول خروج</span></label>
         <h4 style="margin:14px 0 4px">البوابات اللي هيدخلوا منها</h4>
         <div class="secs" id="f-gates"><span class="muted">اختار القطاع الأول.</span></div>
         <h4 style="margin:14px 0 4px"><span id="peopleTitle">الأشخاص</span></h4>
@@ -319,6 +321,7 @@
       return ['on', 'مفتوح · فاضل ' + (hl >= 1 ? Math.floor(hl) + ' ساعة' : Math.max(1, Math.round(hl * 60)) + ' دقيقة')];
     }
     if (d.status === 'cancelled') return ['x', 'ملغي'];
+    if (d.status === 'closed') return ['done', '✓ اتقفل بالخروج'];
     if (d.from > today) return ['soon', 'يبدأ ' + fmtD(d.from)];
     if (d.to < today) return ['old', 'منتهي'];
     return ['on', 'ساري'];
@@ -658,7 +661,7 @@
     var h = '<div class="card t-' + d.type + (d.isReport ? ' rep' : '') + (isNewFor(d) && isScoped() ? ' new' : '') + '">' +
       '<div class="row"><span class="badge">' + esc(cfg.types[d.type]) + '</span><span class="st st-' + st[0] + '">' + st[1] + '</span>' +
       (d.refNo ? '<span class="muted" dir="ltr">' + esc(d.refNo) + '</span>' : '') + '</div>' +
-      '<div class="ttl">' + esc(d.title || d.description || cfg.types[d.type]) + '</div>' +
+      '<div class="ttl">' + esc(String(d.title || d.description || cfg.types[d.type]).split('\n')[0]) + '</div>' +
       '<div class="meta">📍 <b>' + esc(secName(d.sector)) + '</b></div>' +
       (d.unit ? '<div class="meta">🏠 <span dir="auto">' + esc(d.unit) + '</span></div>' : '') +
       (d.party || d.contact ? '<div class="meta">🏷️ ' + esc(d.party) + (d.contact ? ' · <span dir="ltr">' + esc(d.contact) + '</span>' : '') + '</div>' : '') +
@@ -668,6 +671,8 @@
           (d.status === 'closed' ? '<div class="meta" style="color:var(--ok);font-weight:700">🚪 اتقفل ' + fmtT(d.closedAt) + (d.closedByName ? ' · ' + esc(d.closedByName) : '') + (d.closeNote ? ' · ' + esc(d.closeNote) : '') + '</div>' : '')
         : '<div class="meta">📅 من ' + fmtD(d.from) + ' إلى ' + fmtD(d.to) + left + (d.labor ? ' · 👷 ' + esc(d.labor) + ' عامل' : '') + '</div>') +
       (d.type === 'notice' ? '<div class="meta">👥 <b>' + d.people.length + '</b> شخص' + (d.vehicles.length ? ' · 🚗 <b>' + d.vehicles.length + '</b> عربية' : '') + ' <span class="muted">(ابحث بالاسم أو الرقم القومي أو اللوحة)</span></div>' + (d.description ? '<div class="meta" style="white-space:pre-wrap">🧰 ' + esc(d.description) + '</div>' : '') : '') +
+      (d.type === 'retail' && /\n/.test(d.description || '') ? '<div class="meta" style="white-space:pre-wrap">' + esc(d.description.split('\n').slice(1).join('\n')) + '</div>' : '') +
+      (!d.isReport && d.closeOnExit ? (d.status === 'closed' ? '<div class="meta" style="color:var(--ok);font-weight:700">🚪 اتقفل بالخروج ' + fmtT(d.closedAt) + (d.closedByName ? ' · ' + esc(d.closedByName) : '') + '</div>' : '<div class="meta">🚪 بيتقفل مع أول خروج</div>') : '') +
       (d.workHours ? '<div class="meta">🕘 مواعيد العمل: <span dir="ltr">' + esc(d.workHours) + '</span></div>' : '') +
       (d.isReport ? '' : d.gates ? '<div class="meta">🚪 البوابات: ' + esc(d.gates) + '</div>' : secGates(d.sector).length ? '<div class="meta">🚪 البوابات: ' + esc(secGates(d.sector).join(', ')) + ' <span class="muted">(بوابات القطاع)</span></div>' : '') +
       (ppl || cars ? '<div class="tags">' + ppl + cars + '</div>' : '') +
@@ -1139,6 +1144,7 @@
     var deleg = $('#f-type').value === 'delegation', retail = $('#f-type').value === 'retail';
     $('#l-desc').classList.toggle('hide', deleg);
     $('#l-unit').classList.toggle('hide', retail);
+    $('#l-close').classList.toggle('hide', !retail);
     // المحلات: القطاع من الأماكن التجارية بس
     var sel = $('#f-sector'), cur = sel.value, kind = retail ? 'تجاري' : '';
     if (sel.dataset.kind !== kind) {
@@ -1194,7 +1200,7 @@
     $('#peopleEd').innerHTML = ''; $('#carsEd').innerHTML = '';
     $('#pv').innerHTML = ''; $('#pv').classList.add('hide'); $('#scanSt').textContent = ''; $('#ferr').textContent = '';
     $('#addTitle').textContent = 'إضافة تصريح / تفويض'; $('#cancelEdit').classList.add('hide');
-    setHours('09:00 - 17:00'); drawGates([]);
+    setHours('09:00 - 17:00'); drawGates([]); $('#f-closeExit').checked = false; $('#pasteTxt').value = '';
     $('#saveBtn').textContent = 'حفظ وإرسال للمشرفين';
     setLabels();
   }
@@ -1203,6 +1209,7 @@
     editingId = d.id;
     F.forEach(function(k){ $('#f-' + k).value = d[k] || ''; });
     d.people.forEach(function(p){ edRow('p', p); }); d.vehicles.forEach(function(v){ edRow('c', v); });
+    $('#f-closeExit').checked = !!d.closeOnExit;
     setHours(d.workHours); drawGates(String(d.gates || '').split(',').map(function(g){ return g.trim(); }).filter(String));
     att = d.fileId ? { fileId: d.fileId, fileName: d.fileName, fileMime: d.fileMime } : null;
     if (att) $('#scanSt').textContent = '📎 المرفق الحالي: ' + (d.fileName || '') + ' — ارفع ملف جديد لو عايز تغيّره';
@@ -1260,15 +1267,7 @@
       return call('scanFile', token, b64, mime, name, pageImg);
     }).then(function(r){
       att = { fileId: r.fileId, fileName: r.fileName, fileMime: r.fileMime };
-      var f = r.fields || {}, got = 0;
-      if (!f.description && f.title) f.description = f.title;
-      if (f.type && f.type !== 'other') { $('#f-type').value = f.type; setLabels(); }
-      ['type', 'sector', 'unit', 'party', 'from', 'to', 'description'].forEach(function(k){
-        if (f[k] && !(k === 'type' && f[k] === 'other')) { $('#f-' + k).value = f[k]; got++; }
-      });
-      (f.people || []).forEach(function(p){ edRow('p', p); got++; });
-      drawGates();
-      setLabels();
+      var f = r.fields || {}, got = applyFields(f);
       if (r.warning) { st.className = 'status warn'; st.textContent = '⚠️ ' + r.warning; }
       else if (got < 3) { st.className = 'status warn'; st.textContent = '⚠️ اتقرا جزء بسيط بس — كمّل الباقي من الصورة يدوي.'; }
       else { st.className = 'status ok'; st.textContent = '✓ اتقرا — راجع البيانات وصحّح أي حاجة قبل الحفظ' + (f.sector ? '' : '. اختار القطاع.'); }
@@ -1276,11 +1275,44 @@
       .then(function(){ $('#saveBtn').disabled = false; });
   }
 
+  // يملا الفورم من البيانات المقروءة (ملف أو نص ملصوق) ويرجّع عدد الخانات اللي اتملت
+  function applyFields(f){
+    var got = 0;
+    if (!f.description && f.title) f.description = f.title;
+    if (f.type && f.type !== 'other') { $('#f-type').value = f.type; setLabels(); }
+    ['type', 'sector', 'unit', 'party', 'from', 'to', 'description'].forEach(function(k){
+      if (f[k] && !(k === 'type' && f[k] === 'other')) { $('#f-' + k).value = f[k]; got++; }
+    });
+    (f.people || []).forEach(function(p){ edRow('p', p); got++; });
+    if (f.type === 'retail') { setHours(f.workHours || ''); $('#f-closeExit').checked = !!f.closeOnExit; if (f.workHours) got++; }
+    if (f.gates && f.gates.length) { drawGates(f.gates); got++; } else drawGates();
+    setLabels();
+    return got;
+  }
+  var pasteT = null, pasteSeq = 0;
+  $('#pasteTxt').addEventListener('input', function(){
+    clearTimeout(pasteT);
+    var txt = this.value.trim(), st = $('#scanSt');
+    if (txt.length < 15) return;
+    pasteT = setTimeout(function(){
+      var my = ++pasteSeq;
+      st.className = 'status'; st.textContent = '⏳ بيقرا الرسالة...';
+      call('parseText', token, txt).then(function(f){
+        if (my !== pasteSeq) return;
+        $('#peopleEd').innerHTML = '';
+        var got = applyFields(f || {});
+        if (got < 3) { st.className = 'status warn'; st.textContent = '⚠️ اتقرا جزء بسيط بس — كمّل الباقي يدوي.'; }
+        else { st.className = 'status ok'; st.textContent = '✓ اتقرا — راجع البيانات قبل الحفظ' + (f.sector ? '' : '. اختار القطاع.') + (f.gates && f.gates.length ? ' · البوابة: ' + f.gates.join(', ') + ' بس' : ''); }
+      }).catch(function(e){ if (my === pasteSeq) { st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; } });
+    }, 600);
+  });
+
   $('#saveBtn').onclick = function(){ save(false); };
   function save(allowDup){
     var d = { id: editingId, allowDup: allowDup, people: edRead('#peopleEd'), vehicles: edRead('#carsEd') };
     F.forEach(function(k){ d[k] = $('#f-' + k).value.trim(); });
     if (d.type === 'retail') d.unit = '';
+    d.closeOnExit = d.type === 'retail' && $('#f-closeExit').checked;
     if (d.type === 'delegation') d.description = '';
     d.workHours = $('#f-wNone').checked ? '' : $('#f-wFrom').value + ' - ' + $('#f-wTo').value;
     d.gates = Array.prototype.map.call(document.querySelectorAll('#f-gates input:checked'), function(i){ return i.value; });
@@ -1294,7 +1326,7 @@
       toast(editingId ? 'اتحفظ التعديل وهيظهر للمشرفين كتحديث' : 'اتحفظ واتبعت لمشرفي ' + secName(d.sector));
       resetForm(); chip = 'all'; go('list'); refresh();
     }).catch(function(e){
-      if (/^DUP:/.test(e.message)) return ask('فيه مستند متسجل قبل كده بنفس الرقم (' + e.message.slice(4) + '). تسجّله تاني؟', { ok: 'أيوه سجّله' }).then(function(r){ if (r) save(true); });
+      if (/^DUP:/.test(e.message)) return ask('فيه مستند متسجل قبل كده بنفس البيانات (' + e.message.slice(4) + '). تسجّله تاني؟', { ok: 'أيوه سجّله' }).then(function(r){ if (r) save(true); });
       $('#ferr').textContent = e.message;
     }).then(function(){ b.disabled = false; });
   }
