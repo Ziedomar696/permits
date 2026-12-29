@@ -430,6 +430,8 @@ function listDocs(token, opts) {
     crows_('Moves').forEach(function (m) { if (isGate_(user.role) && m.day !== day && !allDays[m.docId]) return; (moveBy[m.docId] = moveBy[m.docId] || []).push(moveOut_(m)); });
   var lastBy = {};   // آخر حركة لكل مستند على البوابة الخارجية وبوابة القطاع (من كل الأيام)
   crows_('Moves').forEach(function (m) { var o = lastBy[m.docId] = lastBy[m.docId] || {}; if (!o[m.gateType] || o[m.gateType].at < m.at) o[m.gateType] = moveOut_(m); });
+  var renew = {};   // سجل التجديدات: كل فترات نفس تصريح العمل
+  crows_('Docs').forEach(function (d) { if (isWork_(d.type) && d.status !== 'cancelled') (renew[renewKey_(d)] = renew[renewKey_(d)] || []).push({ id: d.id, from: d.from, to: d.to }); });
   var snapBy = {};
   crows_('Snaps').forEach(function (x) { (snapBy[x.docId] = snapBy[x.docId] || []).push({ id: x.id, day: x.day, kind: x.kind, fileId: x.fileId, at: x.at, byName: x.byName }); });
   var ackRows = crows_('Acks'), byDoc = {};
@@ -465,6 +467,7 @@ function listDocs(token, opts) {
       var o = {};
       SCHEMA.Docs.forEach(function (k) { o[k] = d[k]; });
       o.last = lastBy[d.id] || {};
+      if (!d.isReport && isWork_(d.type)) { var rw = renew[renewKey_(d)] || []; if (rw.length > 1) o.periods = rw.map(function (x) { return { from: x.from, to: x.to, me: x.id === d.id }; }).sort(function (a, b) { return a.from < b.from ? -1 : a.from > b.from ? 1 : (a.to < b.to ? -1 : 1); }); }
       if (d.isReport) { o.isReport = true; o.expiresAt = d.expiresAt; o.closedAt = d.closedAt; o.closedByName = d.closedByName; o.closeNote = d.closeNote; }
       o.people = parseJson_(d.people); o.vehicles = parseJson_(d.vehicles); o.snaps = SNAP_VIEWERS.indexOf(user.role) >= 0 ? (snapBy[d.id] || []) : []; o.moves = moveBy[d.id] || [];
       if (user.role === 'supervisor') o.acked = mine.some(function (a) { return a.username === user.username; });
@@ -1079,14 +1082,16 @@ function sig_(d) {
   return [d.type, d.from, d.to, n(d.unit), d.type === 'delegation' ? n(d.party) + '|' + n(d.title) : n(d.description)].join('|');
 }
 
-/** هوية تصريح العمل: النوع + تاريخ البداية + رقم الوحدة + الشركة + نوع الشغل.
- *  مش بيدخل فيها اسم المكان ولا القطاع ولا تاريخ النهاية — دول بيتعدلوا في الشيت، فلو اتغيروا التصريح بيتحدّث بدل ما يتكرر. */
+/** تصريح العمل: «نفس التصريح» = نفس النوع والوحدة والشركة ونوع الشغل (اسم المكان والقطاع مش داخلين، لأنهم ممكن يتكتبوا بأكتر من شكل).
+ *  التجديد = صف جديد بفترة جديدة ← بيتسجل لوحده والقديم بيفضل (سجل التجديدات).
+ *  المكرر = نفس التصريح بنفس الفترة بالظبط ← مش بيتسجل تاني. */
 function isWork_(t) { return WORK_TYPES.indexOf(t) >= 0 || t === 'other'; }
-function idKey_(d) {
+function renewKey_(d) {
   var n = function (v) { return String(v || '').toLowerCase().replace(/[٠-٩]/g, function (c) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(c); }).replace(/[أإآ]/g, 'ا').replace(/[\s\-_\/\\.·:،,()]/g, '').slice(0, 80); };
   var u = String(d.unit || ''), code = u.indexOf('·') >= 0 ? u.split('·').pop() : u;
-  return [d.type, d.from, n(code), n(d.party), n(d.description)].join('|');
+  return [d.type, n(code), n(d.party), n(d.description)].join('|');
 }
+function idKey_(d) { return renewKey_(d) + '|' + d.from + '|' + d.to; }
 function dupGroups_() {
   var g = {};
   rows_('Docs').forEach(function (d) { if (isWork_(d.type) && d.status !== 'cancelled') (g[idKey_(d)] = g[idKey_(d)] || []).push(d); });
@@ -1099,15 +1104,15 @@ function scanDupes(token) {
   return { groups: gs.length, extra: gs.reduce(function (n, a) { return n + a.length - 1; }, 0),
     sample: gs.slice(0, 8).map(function (a) { return { unit: a[0].unit, from: a[0].from, tos: a.map(function (d) { return d.to; }), desc: a[0].description, n: a.length }; }) };
 }
-/** مسح المكرر: بيفضل تصريح واحد من كل مجموعة (آخر تاريخ نهاية وآخر مكان/قطاع)، وحركات البوابات واللقطات بتتنقل عليه */
+/** مسح المكرر (نفس التصريح بنفس الفترة): بيفضل أول واحد اتسجل، وحركات البوابات واللقطات بتتنقل عليه. التجديدات مش بتتلمس. */
 function fixDupes(token) {
   need_(session_(token), ['admin']);
   return withLock_(function () {
     var gs = dupGroups_(), drop = {}, keepOf = {};
     gs.forEach(function (a) {
-      a.sort(function (x, y) { return x.to !== y.to ? (x.to < y.to ? -1 : 1) : x._row - y._row; });
-      var keep = a[a.length - 1];
-      a.slice(0, -1).forEach(function (d) { drop[d.id] = d; keepOf[d.id] = keep.id; });
+      a.sort(function (x, y) { return x._row - y._row; });
+      var keep = a[0];
+      a.slice(1).forEach(function (d) { drop[d.id] = d; keepOf[d.id] = keep.id; });
     });
     var ids = Object.keys(drop);
     if (!ids.length) return { removed: 0 };
@@ -1165,27 +1170,17 @@ function importDocs(token, rows, source) {
       secs = rows_('Sectors');
     }
     var ids = {}; secs.forEach(function (x) { ids[x.id] = 1; });
-    var seen = {}, seenRef = {}, byId = {};
+    var seen = {}, seenRef = {};
     rows_('Docs').forEach(function (d) {
       seen[sig_(d)] = 1; if (d.refNo) seenRef[d.refNo] = 1;
-      if (isWork_(d.type) && d.status !== 'cancelled') { var k0 = idKey_(d); if (!byId[k0] || byId[k0].to < d.to) byId[k0] = d; }
+      if (isWork_(d.type) && d.status !== 'cancelled') seen['W|' + idKey_(d)] = 1;
     });
-    var sh = sheet_('Docs'), h = header_(sh), news = [], skipped = 0, bad = 0, updated = 0, by = clean_(source || 'استيراد', 60);
+    var sh = sheet_('Docs'), h = header_(sh), news = [], skipped = 0, bad = 0, by = clean_(source || 'استيراد', 60);
     rows.forEach(function (r) {
       var o = { type: r.type, sector: String(r.sector || ''), unit: clean_(r.unit, 120), party: clean_(r.party, 150), from: r.from, to: r.to,
         title: clean_(r.title, 200), description: clean_(r.description, 1500), notes: clean_(r.notes, 500), refNo: clean_(r.refNo, 60) };
       if (!TYPES[o.type] || !ids[o.sector] || !isDate_(o.from) || !isDate_(o.to)) { bad++; return; }
-      if (isWork_(o.type)) {   // نفس التصريح متسجل قبل كده: لو المكان أو القطاع أو تاريخ النهاية اتغيروا في الشيت يتحدّث، غير كده يتساب
-        var ex = byId[idKey_(o)];
-        if (ex) {
-          if (ex.to !== o.to || String(ex.sector) !== o.sector || ex.unit !== o.unit) {
-            ex.to = o.to; ex.sector = o.sector; ex.unit = o.unit;
-            if (ex._row) update_('Docs', ex._row, ex);
-            updated++;
-          } else skipped++;
-          return;
-        }
-      }
+      if (isWork_(o.type) && seen['W|' + idKey_(o)]) { skipped++; return; }   // نفس التصريح بنفس الفترة (حتى لو اسم المكان مكتوب بشكل تاني)
       var k = sig_(o);
       if (seen[k] || (o.refNo && seenRef[o.refNo])) { skipped++; return; }
       seen[k] = 1; if (o.refNo) seenRef[o.refNo] = 1;
@@ -1195,11 +1190,11 @@ function importDocs(token, rows, source) {
       o.people = JSON.stringify(cleanList_(r.people, ['name', 'nid', 'phone', 'role'], 40));
       o.vehicles = '[]';
       news.push(o);
-      if (isWork_(o.type)) byId[idKey_(o)] = o;   // مكرر جوه نفس الملف ← بيتدمج في ده
+      if (isWork_(o.type)) seen['W|' + idKey_(o)] = 1;
     });
     var out = news.map(function (o) { return h.map(function (k2) { return out_(o[k2]); }); });
     if (out.length) sh.getRange(sh.getLastRow() + 1, 1, out.length, h.length).setValues(out);
-    return { added: out.length, skipped: skipped, bad: bad, updated: updated };
+    return { added: out.length, skipped: skipped, bad: bad };
   });
 }
 

@@ -254,7 +254,7 @@
       </div>
       <div class="box">
         <b>🧹 التصاريح المكررة</b>
-        <p class="muted">بيدوّر على تصاريح العمل المتسجلة أكتر من مرة (نفس الوحدة والشركة ونوع الشغل وتاريخ البداية)، ويسيب واحد بس: آخر تاريخ نهاية وآخر مكان. حركات البوابات واللقطات بتتنقل عليه.</p>
+        <p class="muted">بيدوّر على تصاريح العمل المتسجلة أكتر من مرة بنفس الفترة بالظبط (نفس الوحدة والشركة ونوع الشغل ونفس تاريخ البداية والنهاية)، ويسيب أول واحد اتسجل. <b>التجديدات (نفس التصريح بفترة جديدة) مش بتتمسح</b> — دي بتظهر على الكارت في «سجل التجديد».</p>
         <button class="btn sec" id="dupScan" type="button">🔍 دوّر على المكرر</button>
         <div class="status" id="dupSt" style="margin-top:8px"></div>
         <button class="btn hide" id="dupGo" type="button" style="margin-top:8px">امسح المكرر</button>
@@ -689,6 +689,7 @@
       (d.type === 'notice' ? '<div class="meta">👥 <b>' + d.people.length + '</b> شخص' + (d.vehicles.length ? ' · 🚗 <b>' + d.vehicles.length + '</b> عربية' : '') + ' <span class="muted">(ابحث بالاسم أو الرقم القومي أو اللوحة)</span></div>' + (d.description ? '<div class="meta" style="white-space:pre-wrap">🧰 ' + esc(d.description) + '</div>' : '') : '') +
       (d.type === 'retail' && /\n/.test(d.description || '') ? '<div class="meta" style="white-space:pre-wrap">' + esc(d.description.split('\n').slice(1).join('\n')) + '</div>' : '') +
       (!d.isReport && d.closeOnExit ? (d.status === 'closed' ? '<div class="meta" style="color:var(--ok);font-weight:700">🚪 اتقفل بالخروج ' + fmtT(d.closedAt) + (d.closedByName ? ' · ' + esc(d.closedByName) : '') + '</div>' : '<div class="meta">🚪 بيتقفل مع أول خروج</div>') : '') +
+      (d.periods ? '<div class="meta">🔁 <b>سجل التجديد (' + d.periods.length + ' فترات):</b> ' + d.periods.map(function(x){ var t = '<span dir="ltr">' + fmtD(x.from) + ' → ' + fmtD(x.to) + '</span>'; return x.me ? '<b style="color:var(--ok)">' + t + ' (ده)</b>' : '<span class="muted">' + t + '</span>'; }).join(' · ') + '</div>' : '') +
       (d.workHours ? '<div class="meta">🕘 مواعيد العمل: <span dir="ltr">' + esc(d.workHours) + '</span></div>' : '') +
       (d.isReport ? '' : d.gates ? '<div class="meta">🚪 البوابات: ' + esc(d.gates) + '</div>' : secGates(d.sector).length ? '<div class="meta">🚪 البوابات: ' + esc(secGates(d.sector).join(', ')) + ' <span class="muted">(بوابات القطاع)</span></div>' : '') +
       (ppl || cars ? '<div class="tags">' + ppl + cars + '</div>' : '') +
@@ -1790,19 +1791,19 @@
     }).catch(function(e){ inp.value = ''; st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; });
   };
   $('#impGo').onclick = function(){
-    var rows = impRows, st = $('#impSt'), btn = this, i = 0, tot = { added: 0, skipped: 0, bad: 0, updated: 0 };
+    var rows = impRows, st = $('#impSt'), btn = this, i = 0, tot = { added: 0, skipped: 0, bad: 0 };
     if (!rows) return;
     btn.classList.add('hide'); $('#impFile').disabled = true;
     (function next(){
       if (i >= rows.length) {
         $('#impFile').disabled = false; impRows = null; st.className = 'status ok';
-        st.textContent = '✓ خلص: اتضاف ' + tot.added + (tot.updated ? ' · اتحدّث (المكان أو القطاع أو تاريخ النهاية اتغير) ' + tot.updated : '') + (tot.skipped ? ' · كان متسجل قبل كده ' + tot.skipped : '') + (tot.bad ? ' · ناقص بيانات ' + tot.bad : '');
+        st.textContent = '✓ خلص: اتضاف ' + tot.added + (tot.skipped ? ' · كان متسجل قبل كده ' + tot.skipped : '') + (tot.bad ? ' · ناقص بيانات ' + tot.bad : '');
         call('resume', token).then(function(x){ cfg = x.config; buildSelects(); renderSectors(); refresh(); });
         return;
       }
       st.className = 'status'; st.textContent = '⏳ بيستورد ' + Math.min(i + 300, rows.length) + ' من ' + rows.length + '...';
       call('importDocs', token, rows.slice(i, i + 300), impSrc).then(function(x){
-        tot.added += x.added; tot.skipped += x.skipped; tot.bad += x.bad; tot.updated += x.updated || 0; i += 300; next();
+        tot.added += x.added; tot.skipped += x.skipped; tot.bad += x.bad; i += 300; next();
       }).catch(function(e){ $('#impFile').disabled = false; st.className = 'status warn'; st.textContent = '⚠️ وقف عند ' + i + ': ' + e.message + ' — ارفع الملف تاني يكمّل من غير تكرار.'; });
     })();
   };
@@ -1811,13 +1812,13 @@
     call('scanDupes', token).then(function(r){
       if (!r.extra) { st.className = 'status ok'; st.textContent = '✓ مفيش تصاريح مكررة.'; return; }
       st.className = 'status warn';
-      st.innerHTML = '⚠️ فيه <b>' + r.extra + '</b> تصريح زيادة في ' + r.groups + ' مجموعة. أمثلة:<br>' + r.sample.map(function(x){ return '• ' + esc(x.unit) + ' · ' + esc(x.desc) + ' · من ' + fmtD(x.from) + ' (' + x.n + ' مرات، النهاية: ' + x.tos.map(fmtD).join(' / ') + ')'; }).join('<br>');
+      st.innerHTML = '⚠️ فيه <b>' + r.extra + '</b> تصريح متكرر بنفس الفترة في ' + r.groups + ' مجموعة. أمثلة:<br>' + r.sample.map(function(x){ return '• ' + esc(x.unit) + ' · ' + esc(x.desc) + ' · من ' + fmtD(x.from) + ' إلى ' + fmtD(x.tos[0]) + ' (' + x.n + ' مرات)'; }).join('<br>');
       $('#dupGo').classList.remove('hide');
     }).catch(function(e){ st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; }).then(function(){ b.disabled = false; });
   };
   $('#dupGo').onclick = function(){
     var b = this;
-    ask('هيتمسح التصاريح الزيادة ويفضل واحد من كل مجموعة. نكمّل؟', { ok: 'امسح المكرر', danger: true }).then(function(ok){
+    ask('هيتمسح التصاريح المتكررة بنفس الفترة ويفضل واحد من كل مجموعة. التجديدات مش هتتلمس. نكمّل؟', { ok: 'امسح المكرر', danger: true }).then(function(ok){
       if (!ok) return; b.disabled = true; $('#dupSt').textContent = '⏳ بيمسح...';
       call('fixDupes', token).then(function(r){ $('#dupSt').className = 'status ok'; $('#dupSt').textContent = '✅ اتمسح ' + r.removed + ' تصريح مكرر' + (r.moved ? ' واتنقلت ' + r.moved + ' حركة/لقطة على التصريح اللي فضل' : '') + '.'; b.classList.add('hide'); refresh(); })
         .catch(function(e){ $('#dupSt').textContent = '⚠️ ' + e.message; }).then(function(){ b.disabled = false; });
