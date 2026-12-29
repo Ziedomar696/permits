@@ -1031,20 +1031,34 @@ function parseDoc_(text, fileName, sectors) {
     // رسالة: «يرجى إصدار تصريح دخول للرقم 1980 لدخول "ذا هب" ... البوابة رقم 4 ... الغرض ... المواد المراد إخراجها»
     var flat = lines.join(' ');
     var trimV = function (v) { return String(v || '').replace(/^[\s:：\-]+|[\s.،,:]+$/g, '').trim(); };
-    var pm = flat.match(/(?:للرقم|لمحل|للمحل|المحل)\s*(?:رقم\s*)?["«“]?\s*([^\s"»”(،,.]+)/);
-    if (pm) f.party = pm[1];
-    var lm = flat.match(/(?:لدخول|للدخول)\s*["«“]?([^"»”(.،\n]+?)["»”]?\s*(?:\(([^)]+)\))?(?=[.،,]|\s*$|\s+(?:تاريخ|يوم|من|في))/);
+    var pq = flat.match(/(?:لشرك[ةه]|للشرك[ةه]|شرك[ةه]|لمحل|للمحل|المحل)\s*["«“]([^"»”]{1,60})["»”]/);   // اسم بين علامتين: لشركة "Drop"
+    var pm = flat.match(/(?:للرقم|لمحل|للمحل|المحل|لشرك[ةه]|للشرك[ةه])\s*(?:رقم\s*)?["«“]?\s*([^\s"»”(،,.]+)/);
+    if (pq) f.party = pq[1].trim(); else if (pm) f.party = pm[1];
+    var lm = flat.match(/(?:لدخول|للدخول)\s*(?:مجمع|مول|منطق[ةه]|مبن[يى])?\s*["«“]?([^"»”(.،\n]+?)["»”]?\s*(?:\(([^)]+)\))?(?=[.،,]|\s*$|\s+(?:تاريخ|يوم|من|في))/);
     if (lm) f.unit = trimV(lm[1] + (lm[2] ? ' (' + lm[2] + ')' : ''));
     var ds = arDates_(flat);
     if (ds[0]) { f.from = ds[0]; f.to = ds[ds.length - 1]; }
     f.workHours = timeRange_(flat);
     var gm = flat.match(/البواب[ةه]\s*(?:رقم\s*)?(\d+)|gate\s*(?:no\.?\s*)?(\d+)/i);
     if (gm && MAIN_GATES.indexOf('Gate ' + (gm[1] || gm[2])) >= 0) f.gates = ['Gate ' + (gm[1] || gm[2])];
-    var purpose = trimV(after(/الغرض\s*من\s*الزيار[ةه]/));
-    var outM = trimV(after(/المواد\s*(?:المراد\s*)?(?:إ|ا)?خراجها|المواد\s*الخارج[ةه]/));
-    var inM = trimV(after(/المواد\s*(?:المراد\s*)?(?:إ|ا)?دخالها|المواد\s*الداخل[ةه]/));
+    // كل البنود تحت العنوان (مش أول سطر بس) لحد العنوان اللي بعده
+    var STOP = /^(الغرض|المواد|تاريخ|وقت|سيكون|يرجى|يرجي|برجاء|مع\s*(خالص|التحي)|شكر|best|regards|thanks)/i;
+    var block = function (re) {
+      for (var i = 0; i < lines.length; i++) {
+        var m = lines[i].match(re); if (!m) continue;
+        var out = [], first = trimV(lines[i].slice(m.index + m[0].length));
+        if (first) out.push(first);
+        for (var j = i + 1; j < lines.length && !STOP.test(lines[j]); j++) { var v = trimV(lines[j].replace(/^[•●▪◦\-–*·]+\s*|^\d{1,2}\s*[-.)]\s+/, '')); if (v) out.push(v); }
+        return out;
+      }
+      return [];
+    };
+    var purpose = block(/الغرض\s*من\s*(?:الزيار[ةه]|الدخول)/).join(' · ');
+    var outM = block(/المواد\s*(?:المراد\s*)?(?:إ|ا)?خراجها|المواد\s*الخارج[ةه]/);
+    var inM = block(/المواد\s*(?:المراد\s*)?(?:إ|ا)?دخالها|المواد\s*الداخل[ةه]/);
+    var list = function (lbl, a) { return !a.length ? '' : a.length === 1 ? lbl + ' ' + a[0] : lbl.replace(/:$/, '') + ' (' + a.length + (a.length <= 10 ? ' بنود' : ' بند') + '):\n' + a.map(function (x) { return '• ' + x; }).join('\n'); };
     f.title = purpose;
-    f.description = [purpose ? 'الغرض: ' + purpose : '', inM ? '📦 دخول: ' + inM : '', outM ? '📦 خروج: ' + outM : ''].filter(String).join('\n');
+    f.description = [purpose ? 'الغرض: ' + purpose : '', list('📦 دخول:', inM), list('📦 خروج:', outM)].filter(String).join('\n');
   } else if (f.type === 'retail') {
     var st = after(/start\s*date/i), en = after(/end\s*date/i), tm = /(\d{1,2}:\d{2})/;
     if (tm.test(st) && tm.test(en)) f.workHours = ('0' + st.match(tm)[1]).slice(-5) + ' - ' + ('0' + en.match(tm)[1]).slice(-5);
