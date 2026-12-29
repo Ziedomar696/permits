@@ -427,6 +427,8 @@ function listDocs(token, opts) {
   var day = today_(), moveBy = {};
   if (MOVE_VIEWERS.indexOf(user.role) >= 0 || isGate_(user.role))
     crows_('Moves').forEach(function (m) { if (isGate_(user.role) && m.day !== day) return; (moveBy[m.docId] = moveBy[m.docId] || []).push(moveOut_(m)); });
+  var lastBy = {};   // آخر حركة لكل مستند على البوابة الخارجية وبوابة القطاع (من كل الأيام)
+  crows_('Moves').forEach(function (m) { var o = lastBy[m.docId] = lastBy[m.docId] || {}; if (!o[m.gateType] || o[m.gateType].at < m.at) o[m.gateType] = moveOut_(m); });
   var snapBy = {};
   crows_('Snaps').forEach(function (x) { (snapBy[x.docId] = snapBy[x.docId] || []).push({ id: x.id, day: x.day, kind: x.kind, fileId: x.fileId, at: x.at, byName: x.byName }); });
   var ackRows = crows_('Acks'), byDoc = {};
@@ -461,6 +463,7 @@ function listDocs(token, opts) {
       var mine = (byDoc[d.id] || []).filter(function (a) { return a.at >= (d.updatedAt || d.createdAt); });
       var o = {};
       SCHEMA.Docs.forEach(function (k) { o[k] = d[k]; });
+      o.last = lastBy[d.id] || {};
       if (d.isReport) { o.isReport = true; o.expiresAt = d.expiresAt; o.closedAt = d.closedAt; o.closedByName = d.closedByName; o.closeNote = d.closeNote; }
       o.people = parseJson_(d.people); o.vehicles = parseJson_(d.vehicles); o.snaps = SNAP_VIEWERS.indexOf(user.role) >= 0 ? (snapBy[d.id] || []) : []; o.moves = moveBy[d.id] || [];
       if (user.role === 'supervisor') o.acked = mine.some(function (a) { return a.username === user.username; });
@@ -564,6 +567,7 @@ function saveReport(token, d) {
       var r = rows_('Reports').filter(function (x) { return x.id === d.id; })[0];
       if (!r) throw new Error('البلاغ مش موجود.');
       if (r.status !== 'open') throw new Error('البلاغ ده اتقفل، مينفعش يتعدل.');
+      if (repEntered_(r.id)) throw new Error('اتسجل دخول على البلاغ ده، مينفعش يتعدل. البوابة تلغي الدخول الأول.');
       r.kind = d.kind; r.sector = String(d.sector); r.unit = unit; r.details = details; r.updatedAt = now_();
       if (d.fileId) { r.fileId = clean_(d.fileId, 120); r.fileName = clean_(d.fileName, 150); r.fileMime = clean_(d.fileMime, 60); }
       update_('Reports', r._row, r);
@@ -588,11 +592,13 @@ function cancelReport(token, id, reason) {
   return withLock_(function () {
     var r = rows_('Reports').filter(function (x) { return x.id === id; })[0];
     if (!r) throw new Error('البلاغ مش موجود.');
+    if (repEntered_(r.id)) throw new Error('اتسجل دخول على البلاغ ده، مينفعش يتلغي. سجّل الخروج أو البوابة تلغي الدخول الأول.');
     r.status = 'cancelled'; r.cancelReason = clean_(reason, 200); r.updatedAt = now_();
     update_('Reports', r._row, r);
     return true;
   });
 }
+function repEntered_(id) { return ['main', 'sector'].some(function (g) { var L = lastMove_(id, g); return L && L.kind === 'in'; }); }
 function closeRep_(r, user, where, note) {
   r.status = 'closed'; r.closedAt = now_(); r.closedBy = user.username;
   r.closedByName = user.name + (where ? ' · ' + where : ''); r.closeNote = clean_(note, 300);
@@ -730,7 +736,7 @@ function testOcr() {
 
 // ===== البوابات: تسجيل دخول وخروج العمالة (البوابة الخارجية + بوابة القطاع) =====
 var MOVE_VIEWERS = ['admin', 'entry', 'emaar', 'supervisor'];
-function moveOut_(m) { return { id: m.id, day: m.day, gateType: m.gateType, gate: m.gate, kind: m.kind, at: m.at, byName: m.byName }; }
+function moveOut_(m) { return { id: m.id, day: m.day, gateType: m.gateType, gate: m.gate, kind: m.kind, at: m.at, byName: m.byName, by: m.by }; }
 
 // البوابة بتشوف التصاريح الساري النهارده اللي مسموح تدخل منها (أو اللي مالهاش بوابات محددة)
 function gateSees_(user, d) {
@@ -759,15 +765,44 @@ function recordMove(token, docId, kind) {
   if (!isGate_(user.role)) throw new Error('التسجيل للبوابات بس.');
   if (kind !== 'in' && kind !== 'out') throw new Error('اختار دخول ولا خروج.');
   var f = findAny_(docId), d = f.doc;
-  var lateOut = f.rep && kind === 'out' && f.rep.status === 'open' && (user.role !== 'sector_gate' || String(f.rep.sector) === sectorOfGate_(user.gate));   // خروج متأخر بعد ما المدة خلصت
+  var lateOut = f.rep && kind === 'out' && f.rep.status === 'open' && new Date(f.rep.expiresAt).getTime() <= Date.now() && (user.role !== 'sector_gate' || String(f.rep.sector) === sectorOfGate_(user.gate));   // خروج متأخر بعد ما المدة خلصت
   if (!d || !canSee_(user, d) || (!gateSees_(user, d) && !lateOut)) throw new Error(f.rep ? 'البلاغ ده اتقفل أو خلصت مدته.' : 'التصريح ده مش ساري النهارده على البوابة دي.');
+  var gt = user.role === 'main_gate' ? 'main' : 'sector';
   return withLock_(function () {
-    var m = { id: Utilities.getUuid().slice(0, 8), docId: docId, day: today_(), gateType: user.role === 'main_gate' ? 'main' : 'sector',
+    // سجل الحركة: مينفعش «دخل» مرتين ورا بعض على نفس النوع من البوابات، ولا «خرج» من غير «دخل» قبله
+    var last = lastMove_(docId, gt);
+    if (!lateOut) {
+      if (kind === 'in' && last && last.kind === 'in') throw new Error('متسجل دخول بالفعل' + (last.gate ? ' من ' + last.gate : '') + ' الساعة ' + Utilities.formatDate(new Date(last.at), TZ, 'HH:mm') + '. لازم يتسجل الخروج الأول.');
+      if (kind === 'out' && (!last || last.kind !== 'in')) throw new Error('مفيش دخول متسجل على ' + (gt === 'main' ? 'البوابة الخارجية' : 'بوابة القطاع') + '. سجّل الدخول الأول.');
+    }
+    var m = { id: Utilities.getUuid().slice(0, 8), docId: docId, day: today_(), gateType: gt,
       gate: user.gate, kind: kind, at: now_(), by: user.username, byName: user.name };
     append_('Moves', m);
     if (f.rep && kind === 'out') closeRep_(f.rep, user, user.gate, '');   // البلاغ بيتقفل مع أول خروج
     var o = moveOut_(m); if (f.rep && kind === 'out') o.closed = true;
     return o;
+  });
+}
+
+/** آخر حركة لمستند على نوع بوابات (main / sector) */
+function lastMove_(docId, gt) {
+  return rows_('Moves').filter(function (m) { return m.docId === docId && m.gateType === gt; }).sort(function (a, b) { return a.at < b.at ? -1 : 1; }).pop() || null;
+}
+/** إلغاء «دخل» اتسجل بالغلط في بلاغ كول سنتر: البوابة اللي سجلته (أو المدير) — لو لسه مفيش بعده خروج. */
+function undoMove(token, docId) {
+  var user = session_(token);
+  if (!isGate_(user.role) && user.role !== 'admin') throw new Error('مالكش صلاحية.');
+  var f = findAny_(docId);
+  if (!f.rep) throw new Error('إلغاء الدخول للبلاغات بس.');
+  if (f.rep.status !== 'open') throw new Error('البلاغ ده اتقفل بالفعل.');
+  return withLock_(function () {
+    var ms = rows_('Moves').filter(function (m) { return m.docId === docId && (user.role === 'admin' || m.gateType === (user.role === 'main_gate' ? 'main' : 'sector')); })
+      .sort(function (a, b) { return a.at < b.at ? -1 : 1; });
+    var m = ms.pop();
+    if (!m || m.kind !== 'in') throw new Error('مفيش دخول تتلغي.');
+    if (user.role !== 'admin' && m.by !== user.username) throw new Error('الدخول ده اتسجل من بوابة تانية، متقدرش تلغيه.');
+    sheet_('Moves').deleteRow(m._row);
+    return true;
   });
 }
 

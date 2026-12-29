@@ -385,13 +385,16 @@
     if (!t.any && !gateBtns) return '';
     var cell = function(m, lbl){ return m ? '<span class="tag" style="background:var(--okb)">' + lbl + ' ' + hm(m.at) + (m.gate ? ' · ' + esc(m.gate) : '') + '</span>' : '<span class="tag">' + lbl + ' —</span>'; };
     var out = '<div class="meta" style="margin-top:6px"><b>🚧 حركة النهارده</b></div><div class="tags">' +
-      cell(t.mi, 'دخل الكمبوند') + cell(t.si, 'وصل القطاع') + cell(t.so, 'خرج من القطاع') + cell(t.mo, 'خرج من الكمبوند') + '</div>';
+      cell(t.mi, 'دخل القرية') + cell(t.si, 'وصل القطاع') + cell(t.so, 'خرج من القطاع') + cell(t.mo, 'خرج من القرية') + '</div>';
     if (t.issues.length) out += '<div class="meta" style="color:var(--bad);font-weight:700">⚠️ ' + t.issues.map(esc).join(' · ') + '</div>';
     else if (t.mo && h) out += '<div class="meta" style="color:var(--ok);font-weight:700">✓ ملتزم بالمواعيد</div>';
     if (gateBtns) {
-      var main = user.role === 'main_gate';
-      out += '<div class="acts"><button class="btn okb" data-a="move" data-k="in" data-id="' + d.id + '">✅ ' + (main ? 'دخل' : 'وصل القطاع') + '</button>' +
-        '<button class="btn" data-a="move" data-k="out" data-id="' + d.id + '">🚪 ' + (main ? 'خرج' : 'خرج من القطاع') + '</button></div>';
+      // سجل حركة: لو آخر حركة على البوابة دي «دخل» ← مفيش غير «خرج» (وفي بلاغات الكول سنتر كمان «إلغاء الدخول»)
+      var main = user.role === 'main_gate', L = (d.last || {})[main ? 'main' : 'sector'];
+      if (L && L.kind === 'in') out += '<div class="meta" style="color:var(--warn);font-weight:700">⏳ متسجل ' + (main ? 'دخول' : 'وصول للقطاع') + ' ' + fmtT(L.at) + (L.gate ? ' · ' + esc(L.gate) : '') + ' — لازم يتسجل الخروج</div>' +
+        '<div class="acts"><button class="btn" data-a="move" data-k="out" data-id="' + d.id + '">🚪 ' + (main ? 'خرج' : 'خرج من القطاع') + '</button>' +
+        (d.isReport && L.by === user.username ? '<button class="btn red" data-a="undo" data-id="' + d.id + '">↩️ إلغاء الدخول</button>' : '') + '</div>';
+      else out += '<div class="acts"><button class="btn okb" data-a="move" data-k="in" data-id="' + d.id + '">✅ ' + (main ? 'دخل' : 'وصل القطاع') + '</button></div>';
     }
     return out;
   }
@@ -519,14 +522,14 @@
     }, 450);
   });
   // ===== التصاريح / التفويضات / تصاريح المحلات: كل واحد لوحده =====
-  var GROUPS = [['permits', 'التصاريح', ['unit', 'project', 'facility', 'other']], ['delegation', 'التفويضات', ['delegation']], ['retail', 'تصاريح المحلات', ['retail']], ['notices', '📧 بلاغات الإدارات', ['notice']], ['reports', '📞 بلاغات الكول سنتر', []]];
+  var GROUPS = [['permits', 'تصاريح العمل', ['unit', 'project', 'facility', 'other']], ['delegation', 'التفويضات', ['delegation']], ['retail', 'تصاريح المحلات', ['retail']], ['notices', '📧 بلاغات الإدارات', ['notice']], ['reports', '📞 بلاغات الكول سنتر', []]];
   var group = load('mp-group') || 'permits';
   if (!GROUPS.some(function(g){ return g[0] === group; })) group = 'permits';
   function groupOf(d){ if (d.isReport) return 'reports'; for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][2].indexOf(d.type) >= 0) return GROUPS[i][0]; return 'permits'; }
   function applyGroupFilters(){
     var types = GROUPS.filter(function(g){ return g[0] === group; })[0][2];
     var ft = $('#fType'), curT = ft.value;
-    ft.innerHTML = '<option value="">' + (group === 'reports' ? 'كل أنواع البلاغات' : 'كل أنواع التصاريح') + '</option>' + types.map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
+    ft.innerHTML = '<option value="">' + (group === 'reports' ? 'كل أنواع البلاغات' : 'كل أنواع تصاريح العمل') + '</option>' + types.map(function(k){ return '<option value="' + k + '">' + esc(cfg.types[k]) + '</option>'; }).join('');
     ft.value = types.indexOf(curT) >= 0 ? curT : '';
     ft.classList.toggle('hide', types.length < 2);
     var sel = $('#fSec'), cur = sel.value, kind = group === 'retail' ? 'تجاري' : '';
@@ -602,7 +605,7 @@
       if (isNewFor(d)) { counts.new++; ppl.new += n; }
     });
     var showPpl = group === 'delegation' || cdocs.some(function(d){ return (d.people || []).length; });
-    var newLbl = user.role === 'main_gate' ? 'جوه الكمبوند دلوقتي' : user.role === 'sector_gate' ? 'دخلوا ولسه ماوصلوش القطاع' : user.role === 'cctv' ? 'ناقص لقطة النهارده' : user.role === 'supervisor' ? 'لم أطّلع عليه' : 'بانتظار الاطّلاع';
+    var newLbl = user.role === 'main_gate' ? 'جوه القرية دلوقتي' : user.role === 'sector_gate' ? 'دخلوا ولسه ماوصلوش القطاع' : user.role === 'cctv' ? 'ناقص لقطة النهارده' : user.role === 'supervisor' ? 'لم أطّلع عليه' : 'بانتظار الاطّلاع';
     var cs = group === 'reports' ? [['new', newLbl], ['active', 'مفتوح'], ['old', 'مقفول / خلصت مدته'], ['all', 'الكل']]
       : [['new', newLbl], ['active', 'ساري'], ['soon', 'قادم'], ['old', 'منتهي / ملغي'], ['all', 'الكل']];
     if (group === 'reports' && chip === 'soon') chip = 'active';
@@ -676,7 +679,9 @@
       '<button class="btn ghost sm" data-a="det" data-id="' + d.id + '">التفاصيل</button>';
     if (d.isReport) {
       if ((user.role === 'supervisor' || user.role === 'admin') && st[0] === 'on') h += '<button class="btn sm" data-a="rclose" data-id="' + d.id + '">🚪 خرج · قفل البلاغ</button>';
-      if (canReport() && st[0] === 'on') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
+      var entered = ['main', 'sector'].some(function(g){ var L = (d.last || {})[g]; return L && L.kind === 'in'; });
+      if (canReport() && st[0] === 'on' && !entered) h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
+      else if (canReport() && st[0] === 'on') h += '<span class="muted" style="align-self:center">🔒 اتسجل دخول: مفيش تعديل أو إلغاء غير بعد إلغاء الدخول</span>';
     } else if (canEdit() && d.status !== 'cancelled') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
     h += '</div>';
     return h + '</div>';
@@ -713,7 +718,7 @@
         el.innerHTML = (d.description && d.description !== d.title ? '<p style="margin:0 0 6px;white-space:pre-wrap">' + esc(d.description) + '</p>' : '') +
           (d.people.length ? '<table><tr><th>الاسم</th><th>رقم قومي / جواز</th><th>تليفون</th><th>الصفة</th></tr>' + d.people.map(function(p){ return '<tr><td>' + esc(p.name) + '</td><td dir="ltr">' + esc(p.nid) + '</td><td dir="ltr">' + esc(p.phone) + '</td><td>' + esc(p.role) + '</td></tr>'; }).join('') + '</table>' : '') +
           (d.vehicles.length ? '<table style="margin-top:6px"><tr><th>اللوحة</th><th>النوع</th><th>اللون</th><th>صاحبها</th></tr>' + d.vehicles.map(function(v){ return '<tr><td>' + esc(v.plate) + '</td><td>' + esc(v.model) + '</td><td>' + esc(v.color) + '</td><td>' + esc(v.owner) + '</td></tr>'; }).join('') + '</table>' : '') +
-          ((d.moves || []).length ? '<table style="margin-top:6px"><tr><th>اليوم</th><th>البوابة</th><th>الحركة</th><th>الوقت</th><th>سجّلها</th></tr>' + d.moves.slice().sort(function(a, b){ return a.at < b.at ? 1 : -1; }).map(function(m){ return '<tr><td>' + fmtD(m.day) + '</td><td>' + esc(m.gate) + '</td><td>' + (m.gateType === 'main' ? (m.kind === 'in' ? 'دخل الكمبوند' : 'خرج من الكمبوند') : (m.kind === 'in' ? 'وصل القطاع' : 'خرج من القطاع')) + '</td><td>' + hm(m.at) + '</td><td>' + esc(m.byName) + '</td></tr>'; }).join('') + '</table>' : '') +
+          ((d.moves || []).length ? '<table style="margin-top:6px"><tr><th>اليوم</th><th>البوابة</th><th>الحركة</th><th>الوقت</th><th>سجّلها</th></tr>' + d.moves.slice().sort(function(a, b){ return a.at < b.at ? 1 : -1; }).map(function(m){ return '<tr><td>' + fmtD(m.day) + '</td><td>' + esc(m.gate) + '</td><td>' + (m.gateType === 'main' ? (m.kind === 'in' ? 'دخل القرية' : 'خرج من القرية') : (m.kind === 'in' ? 'وصل القطاع' : 'خرج من القطاع')) + '</td><td>' + hm(m.at) + '</td><td>' + esc(m.byName) + '</td></tr>'; }).join('') + '</table>' : '') +
           ((d.snaps || []).length ? '<table style="margin-top:6px"><tr><th>اليوم</th><th>اللقطة</th><th>الوقت</th><th>بواسطة</th><th></th></tr>' + d.snaps.slice().sort(function(a, b){ return a.at < b.at ? 1 : -1; }).map(function(x){ return '<tr><td>' + fmtD(x.day) + '</td><td>' + (x.kind === 'in' ? 'الدخول' : 'الخروج') + '</td><td>' + hm(x.at) + '</td><td>' + esc(x.byName) + '</td><td><button class="btn ghost sm" data-snapf="' + esc(x.fileId) + '">📷 عرض</button></td></tr>'; }).join('') + '</table>' : '') +
           '<p class="muted" style="margin:6px 0 0">اتسجل بواسطة ' + esc(d.createdByName) + ' · ' + fmtT(d.createdAt) + (d.updatedAt !== d.createdAt ? ' · آخر تعديل ' + fmtT(d.updatedAt) : '') + '</p>';
         el.classList.remove('hide'); btn.textContent = 'إخفاء';
@@ -722,14 +727,19 @@
     if (a === 'file') openFile(d);
     if (a === 'snap') openFile({ fileId: btn.dataset.f, fileName: 'لقطة الكاميرا' });
     if (a === 'move') {
-      var tt = track(d, today), main = user.role === 'main_gate', k = btn.dataset.k;
-      var dup = k === 'in' ? (main ? tt.mi && !tt.mo : tt.si && !tt.so) : (main ? tt.mo : tt.so);
+      var main = user.role === 'main_gate', k = btn.dataset.k;
       var doMove = function(){
         btn.disabled = true;
-        call('recordMove', token, d.id, k).then(function(m){ d.moves = (d.moves || []).concat([m]); if (m.closed) { d.status = 'closed'; d.closedAt = m.at; d.closedByName = m.byName; refresh(); } renderList(); toast('اتسجل ' + (k === 'in' ? (main ? 'الدخول' : 'الوصول للقطاع') : 'الخروج') + ' ' + hm(m.at)); })
+        call('recordMove', token, d.id, k).then(function(m){ d.moves = (d.moves || []).concat([m]); d.last = d.last || {}; d.last[m.gateType] = m; if (m.closed) { d.status = 'closed'; d.closedAt = m.at; d.closedByName = m.byName; refresh(); } renderList(); toast('اتسجل ' + (k === 'in' ? (main ? 'الدخول' : 'الوصول للقطاع') : 'الخروج') + ' ' + hm(m.at)); })
           .catch(function(e){ btn.disabled = false; toast(e.message); });
       };
-      if (dup) ask('متسجل قبل كده النهارده. تسجّل تاني؟', { ok: 'أيوه سجّل' }).then(function(r){ if (r) doMove(); }); else doMove();
+      if (k === 'out' && d.isReport) ask('تسجيل الخروج؟ البلاغ هيتقفل.', { ok: '🚪 خرج' }).then(function(r){ if (r) doMove(); }); else doMove();
+    }
+    if (a === 'undo') {
+      ask('إلغاء الدخول اللي اتسجل بالغلط؟', { ok: '↩️ إلغاء الدخول', danger: true }).then(function(r){
+        if (!r) return; btn.disabled = true;
+        call('undoMove', token, d.id).then(function(){ toast('اتلغى الدخول'); refresh(); }).catch(function(e){ btn.disabled = false; toast(e.message); });
+      });
     }
     if (a === 'shoot') { shootFor = { d: d, kind: btn.dataset.k, btn: btn }; $('#snapFile').click(); }
     if (a === 'ack') {
@@ -1483,7 +1493,7 @@
       supervisor: 'بيشوف المستندات بتاعة قطاعاته بس، وبيدوس «تم الاطلاع». مايقدرش يضيف أو يعدّل.',
       emaar: 'بيشوف كل التصاريح والتفويضات في كل القطاعات، ومين من المشرفين اطّلع، والتقارير. مايقدرش يضيف أو يعدّل أو يلغي.',
       cctv: 'بيشوف التصاريح الساري النهارده في قطاعاته، ويرفع صورة العمالة من الكاميرا وقت دخول الوحدة ووقت الخروج.',
-      main_gate: 'حساب بوابة خارجية: بيشوف تصاريح النهارده المسموح تدخل منها، ويسجّل دخول وخروج العمالة من الكمبوند.',
+      main_gate: 'حساب بوابة خارجية: بيشوف تصاريح النهارده المسموح تدخل منها، ويسجّل دخول وخروج العمالة من القرية.',
       sector_gate: 'حساب بوابة قطاع: بيشوف تصاريح القطاع النهارده، وبيعرف مين دخل من البوابة الخارجية وجاي، ويسجّل وصولهم وخروجهم من القطاع.' };
     var tog = function(){
       var r = $('#ur').value;
