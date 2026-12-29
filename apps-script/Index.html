@@ -196,7 +196,8 @@
           <label class="hide">تليفون<input id="f-contact" dir="ltr" inputmode="tel"></label>
           <label>من تاريخ<input id="f-from" type="date"></label>
           <label>إلى تاريخ<input id="f-to" type="date"></label>
-          <label>مواعيد العمل
+          <label id="l-days" class="hide">المدة<select id="f-days"><option value="1">النهارده بس</option><option value="2">يومين (النهارده وبكره)</option><option value="3">٣ أيام</option></select></label>
+          <label id="l-hours">مواعيد العمل
             <span style="display:flex;gap:6px;align-items:center"><input id="f-wFrom" type="time" value="09:00"><span class="muted">إلى</span><input id="f-wTo" type="time" value="17:00"></span>
             <span style="display:flex;gap:6px;align-items:center;font-weight:400;color:var(--ink);margin-top:4px"><input type="checkbox" id="f-wNone" style="width:auto;margin:0">من غير مواعيد محددة</span>
           </label>
@@ -205,7 +206,7 @@
           <label class="full" id="l-desc">الوصف<textarea id="f-description"></textarea></label>
         </div>
         <label id="l-close" class="hide" style="margin-top:10px"><span style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="f-closeExit" style="width:auto;margin:0">🚪 التصريح يتقفل مع أول خروج</span></label>
-        <h4 style="margin:14px 0 4px">البوابات اللي هيدخلوا منها</h4>
+        <h4 style="margin:14px 0 4px" id="h-gates">البوابات اللي هيدخلوا منها</h4>
         <div class="secs" id="f-gates"><span class="muted">اختار القطاع الأول.</span></div>
         <div id="cardsBox" class="hide">
           <h4 style="margin:14px 0 4px">🪪 البطايق والمرفقات <small class="muted">(بتظهر للبوابة علشان تطابق · بتتمسح لوحدها بعد ١٤ يوم من نهاية التصريح)</small></h4>
@@ -429,6 +430,7 @@
   function isGateRole(){ return user && (user.role === 'main_gate' || user.role === 'sector_gate'); }
   function hm(iso){ var t = new Date(iso); return isNaN(t) ? '' : (t.getHours() < 10 ? '0' : '') + t.getHours() + ':' + (t.getMinutes() < 10 ? '0' : '') + t.getMinutes(); }
   function canEdit(){ return user && (user.role === 'admin' || user.role === 'entry'); }
+  function isQuick(){ return user && user.role === 'emaar'; }
   function canReport(){ return user && ['admin', 'entry', 'emaar'].indexOf(user.role) >= 0; }
 
   // ===== الدخول =====
@@ -667,13 +669,15 @@
     var elsewhere = q && !list.length && cdocs.length;   // البحث لقى حاجة بس في اختيار تاني
     // بنعرض أول ٦٠ كارت بس (أسرع بكتير)، والباقي بزرار
     var more = list.length - shown;
-    var addRep = group === 'reports' && canReport() ? '<button class="btn" id="newRep" style="width:100%;margin-bottom:10px">📞 + بلاغ جديد من الكول سنتر</button>' :
+    var addRep = group === 'retail' && user.role === 'emaar' ? '<button class="btn" id="newQuick" style="width:100%;margin-bottom:10px">🏪 + تصريح محل سريع</button>' :
+      group === 'reports' && canReport() ? '<button class="btn" id="newRep" style="width:100%;margin-bottom:10px">📞 + بلاغ جديد من الكول سنتر</button>' :
       group === 'notices' && canEdit() ? '<button class="btn" id="newNotice" style="width:100%;margin-bottom:10px">📧 + بلاغ إدارة جديد (من الإيميل)</button>' : '';
     $('#list').innerHTML = addRep + (list.length ? list.slice(0, shown).map(card).join('') +
       (more > 0 ? '<button class="btn sec" id="moreBtn" style="width:100%;margin-bottom:12px">عرض ' + Math.min(PAGE, more) + ' كمان (فاضل ' + more + ')</button>' : '')
       : '<div class="empty">' + (elsewhere ? 'مفيش نتايج هنا للبحث ده — فيه ' + cdocs.length + ' في اختيارات تانية. <button class="btn sec sm" id="seeAll">اعرض الكل</button>' : q ? 'مفيش نتايج للبحث ده.' : 'مفيش حاجة هنا.') + '</div>');
     if ($('#seeAll')) $('#seeAll').onclick = function(){ chip = 'all'; shown = PAGE; renderList(); };
     if ($('#newRep')) $('#newRep').onclick = function(){ reportForm(null); };
+    if ($('#newQuick')) $('#newQuick').onclick = function(){ resetForm(); go('add'); };
     if ($('#newNotice')) $('#newNotice').onclick = function(){ noticeForm(null); };
     if ($('#moreBtn')) $('#moreBtn').onclick = function(){ shown += PAGE; renderList(); };
     $('#list').querySelectorAll('[data-a]').forEach(function(b){ b.onclick = function(){ act(b.dataset.a, b.dataset.id, b); }; });
@@ -687,7 +691,8 @@
     var cars = d.vehicles.slice(0, 6).map(function(v){ return '<span class="tag">🚗 ' + esc(v.plate) + (v.model ? ' · ' + esc(v.model) : '') + '</span>'; }).join('') + (d.vehicles.length > 6 ? '<span class="tag">+' + (d.vehicles.length - 6) + ' عربية</span>' : '');
     var h = '<div class="card t-' + d.type + (d.isReport ? ' rep' : '') + (isNewFor(d) && isScoped() ? ' new' : '') + '">' +
       '<div class="row"><span class="badge">' + esc(cfg.types[d.type]) + '</span><span class="st st-' + st[0] + '">' + st[1] + '</span>' +
-      (d.refNo ? '<span class="muted" dir="ltr">' + esc(d.refNo) + '</span>' : '') + '</div>' +
+      (d.refNo ? '<span class="muted" dir="ltr">' + esc(d.refNo) + '</span>' : '') +
+      (d.review === 'pending' ? '<span class="st" style="background:#fff4d6;color:#8a5a00">🟡 من مشرف إعمار · محتاج مراجعة</span>' : '') + '</div>' +
       '<div class="ttl">' + esc(String(d.title || d.description || cfg.types[d.type]).split('\n')[0]) + '</div>' +
       '<div class="meta">📍 <b>' + esc(secName(d.sector)) + '</b></div>' +
       (d.unit ? '<div class="meta">🏠 <span dir="auto">' + esc(d.unit) + '</span></div>' : '') +
@@ -717,7 +722,10 @@
       var entered = ['main', 'sector'].some(function(g){ var L = (d.last || {})[g]; return L && L.kind === 'in'; });
       if (canReport() && st[0] === 'on' && !entered) h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
       else if (canReport() && st[0] === 'on') h += '<span class="muted" style="align-self:center">🔒 اتسجل دخول: مفيش تعديل أو إلغاء غير بعد إلغاء الدخول</span>';
-    } else if (canEdit() && d.status !== 'cancelled') h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
+    } else if ((canEdit() || (user.role === 'emaar' && d.review === 'pending' && d.createdBy === user.username)) && d.status !== 'cancelled') {
+      if (canEdit() && d.review === 'pending') h += '<button class="btn sm" data-a="review" data-id="' + d.id + '">✓ تمت المراجعة</button>';
+      h += '<button class="btn ghost sm" data-a="edit" data-id="' + d.id + '">تعديل</button><button class="btn red sm" data-a="cancel" data-id="' + d.id + '">إلغاء</button>';
+    }
     h += '</div>';
     return h + '</div>';
   }
@@ -761,6 +769,7 @@
     }
     if (a === 'file') openFile(d);
     if (a === 'cards') openCards(d);
+    if (a === 'review') { btn.disabled = true; call('reviewDoc', token, d.id).then(function(){ d.review = ''; toast('اتعلّم إنه اتراجع'); renderList(); }).catch(function(e){ btn.disabled = false; toast(e.message); }); }
     if (a === 'snap') openFile({ fileId: btn.dataset.f, fileName: 'لقطة الكاميرا' });
     if (a === 'move') {
       var main = user.role === 'main_gate', k = btn.dataset.k;
@@ -1176,6 +1185,12 @@
     $('#l-desc').classList.toggle('hide', deleg);
     $('#l-unit').classList.toggle('hide', retail);
     $('#cardsBox').classList.toggle('hide', !retail); $('#carsWrap').classList.toggle('hide', !retail);
+    var quick = isQuick();   // مشرف إعمار: تصريح محل سريع (مكان + أسماء + بطايق + مدة)
+    ['#drop', '#l-hours', '#h-gates', '#f-gates'].forEach(function(x){ var el = $(x); if (el) el.classList.toggle('hide', quick); });
+    $('#f-type').parentNode.classList.toggle('hide', quick);
+    $('#f-from').parentNode.classList.toggle('hide', quick); $('#f-to').parentNode.classList.toggle('hide', quick);
+    $('#l-days').classList.toggle('hide', !quick);
+    if (quick) $('#addTitle').textContent = editingId ? 'تعديل تصريح المحل' : '🏪 تصريح محل سريع';
     // المحلات: القطاع من الأماكن التجارية بس
     var sel = $('#f-sector'), cur = sel.value, kind = retail ? 'تجاري' : '';
     if (sel.dataset.kind !== kind) {
@@ -1226,7 +1241,8 @@
   function resetForm(){
     editingId = null; att = null;
     F.forEach(function(k){ $('#f-' + k).value = ''; });
-    $('#f-type').value = group === 'permits' ? 'unit' : group;
+    $('#f-type').value = isQuick() ? 'retail' : group === 'permits' ? 'unit' : group;
+    $('#f-days').value = '1';
     $('#f-from').value = today;
     $('#peopleEd').innerHTML = ''; $('#carsEd').innerHTML = '';
     $('#pv').innerHTML = ''; $('#pv').classList.add('hide'); $('#scanSt').textContent = ''; $('#ferr').textContent = '';
@@ -1242,6 +1258,7 @@
     F.forEach(function(k){ $('#f-' + k).value = d[k] || ''; });
     d.people.forEach(function(p){ edRow('p', p); }); d.vehicles.forEach(function(v){ edRow('c', v); });
     $('#f-closeExit').checked = !!d.closeOnExit;
+    $('#f-days').value = String(Math.max(1, Math.min(3, days(d.from, d.to) + 1)));
     cardFiles = (d.files || []).map(function(f){ return { id: f.id, name: f.name, mime: f.mime }; }); drawThumbs();
     setHours(d.workHours); drawGates(String(d.gates || '').split(',').map(function(g){ return g.trim(); }).filter(String));
     att = d.fileId ? { fileId: d.fileId, fileName: d.fileName, fileMime: d.fileMime } : null;
@@ -1333,13 +1350,16 @@
     pasteT = setTimeout(function(){
       var my = ++pasteSeq;
       st.className = 'status'; st.textContent = '⏳ بيقرا الرسالة...';
-      call('parseText', token, txt).then(function(f){
+      call('parseText', token, txt, isQuick() ? 'retail' : '').then(function(f){
         if (my !== pasteSeq) return;
         $('#peopleEd').innerHTML = ''; $('#carsEd').innerHTML = '';
         var got = applyFields(f || {});
         if ((f || {}).type === 'retail') {   // أرقام قومية وعربيات مكتوبة في الإيميل
           var pn = parseNotice(txt);
-          mergeCards(pn.people.filter(function(p){ return p.nid; }).map(function(p){ return { nid: p.nid, name: p.name }; }), 'من الإيميل');
+          mergeCards(pn.people.filter(function(p){ return p.nid; }).map(function(p){
+            var nm = String(p.name || '').replace(/(^|\s)(ال)?(رقم|قومي|القومى|بطاق[ةه]|اسم|الاسم|هوي[ةه])(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+            return { nid: p.nid, name: nm.split(' ').length >= 2 ? nm : '' };
+          }), 'من الإيميل');
           pn.vehicles.forEach(function(v){ edRow('c', v); got++; });
         }
         if (got < 3) { st.className = 'status warn'; st.textContent = '⚠️ اتقرا جزء بسيط بس — كمّل الباقي يدوي.'; }
@@ -1476,6 +1496,14 @@
     ['refNo', 'contact', 'labor', 'title'].forEach(function(k){ if (!editingId) d[k] = ''; });
     if (att) { d.fileId = att.fileId; d.fileName = att.fileName; d.fileMime = att.fileMime; }
     $('#ferr').textContent = '';
+    if (isQuick()) {
+      if (!d.sector) { $('#ferr').textContent = 'اختار المكان.'; $('#f-sector').focus(); return; }
+      d.days = $('#f-days').value;
+      var qb = $('#saveBtn'); qb.disabled = true;
+      call('saveQuick', token, d).then(function(r){ toast('اتحفظ وظهر للبوابات — ساري لحد ' + fmtD(r.to)); resetForm(); go('list'); refresh(); })
+        .catch(function(e){ $('#ferr').textContent = e.message; }).then(function(){ qb.disabled = false; });
+      return;
+    }
     if (!d.sector) { $('#ferr').textContent = 'اختار القطاع عشان يوصل لمشرفينه.'; $('#f-sector').focus(); return; }
     if (!d.from || !d.to) { $('#ferr').textContent = 'اكتب تاريخ البداية والنهاية.'; return; }
     var b = $('#saveBtn'); b.disabled = true;
@@ -1680,7 +1708,7 @@
     var HINT = { admin: 'كل حاجة: إضافة وتعديل وإلغاء المستندات، والحسابات والقطاعات.',
       entry: 'بيضيف ويعدّل ويلغي المستندات، وبيشوف كل القطاعات. مالوش دعوة بالحسابات والقطاعات.',
       supervisor: 'بيشوف المستندات بتاعة قطاعاته بس، وبيدوس «تم الاطلاع». مايقدرش يضيف أو يعدّل.',
-      emaar: 'بيشوف كل التصاريح والتفويضات في كل القطاعات، ومين من المشرفين اطّلع، والتقارير. مايقدرش يضيف أو يعدّل أو يلغي.',
+      emaar: 'بيشوف كل التصاريح والتفويضات في كل القطاعات والتقارير، وبيسجّل بلاغات الكول سنتر، وبيضيف «تصريح محل سريع» (يوم لـ ٣ أيام) بيظهر للبوابات على طول ومتعلّم «محتاج مراجعة» للإدارة.',
       cctv: 'بيشوف التصاريح الساري النهارده في قطاعاته، ويرفع صورة العمالة من الكاميرا وقت دخول الوحدة ووقت الخروج.',
       main_gate: 'حساب بوابة خارجية: بيشوف تصاريح النهارده المسموح تدخل منها، ويسجّل دخول وخروج العمالة من القرية.',
       sector_gate: 'حساب بوابة قطاع: بيشوف تصاريح القطاع النهارده، وبيعرف مين دخل من البوابة الخارجية وجاي، ويسجّل وصولهم وخروجهم من القطاع.' };

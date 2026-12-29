@@ -18,7 +18,7 @@ var SCHEMA = {
   Sectors: ['id', 'name', 'kind', 'keywords', 'gates'],
   Docs: ['id', 'createdAt', 'createdBy', 'createdByName', 'type', 'refNo', 'sector', 'unit', 'party', 'contact',
     'from', 'to', 'title', 'description', 'labor', 'people', 'vehicles', 'fileId', 'fileName', 'fileMime',
-    'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates', 'closeOnExit', 'closedAt', 'closedBy', 'closedByName', 'files', 'filesGone'],
+    'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates', 'closeOnExit', 'closedAt', 'closedBy', 'closedByName', 'files', 'filesGone', 'review'],
   Acks: ['docId', 'username', 'name', 'at'],
   Snaps: ['id', 'docId', 'day', 'kind', 'fileId', 'at', 'by', 'byName'],
   Moves: ['id', 'docId', 'day', 'gateType', 'gate', 'kind', 'at', 'by', 'byName'],
@@ -513,7 +513,7 @@ function saveDoc(token, d) {
       vehicles: JSON.stringify(cleanList_(d.vehicles, ['plate', 'model', 'color', 'owner'], d.type === 'notice' ? 200 : 15)),
       fileId: clean_(d.fileId, 120), fileName: clean_(d.fileName, 150), fileMime: clean_(d.fileMime, 60),
       notes: clean_(d.notes, 500), updatedAt: now_(),
-      closeOnExit: d.closeOnExit ? '1' : '',
+      closeOnExit: d.closeOnExit ? '1' : '', review: '',
       files: JSON.stringify(ownFiles_(d.files)),
       workHours: clean_(d.workHours, 40), gates: (Array.isArray(d.gates) ? d.gates : String(d.gates || '').split(',')).map(function (g) { return clean_(g, 60); }).filter(String).slice(0, 20).join(', ')
     };
@@ -553,7 +553,7 @@ function ownFiles_(list) {
 /** رفع بطاقة / مرفق لتصريح، ولو صورة بيتقري (عشان الرقم القومي والاسم) */
 function uploadCard(token, b64, mime, name, doOcr) {
   var user = session_(token);
-  need_(user, ['admin', 'entry']);
+  need_(user, ['admin', 'entry', 'emaar']);
   mime = String(mime || '');
   if (!/^image\/|^application\/pdf$/.test(mime)) throw new Error('ارفع صورة أو PDF بس.');
   var blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, clean_(name || 'card', 150));
@@ -563,7 +563,7 @@ function uploadCard(token, b64, mime, name, doOcr) {
 }
 /** قراية صورة من غير ما تتحفظ (صفحات PDF البطايق) */
 function ocrImage(token, b64) {
-  need_(session_(token), ['admin', 'entry']);
+  need_(session_(token), ['admin', 'entry', 'emaar']);
   var o = ocr_(Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', 'page.jpg'));
   return { text: o.text, warning: o.error || '' };
 }
@@ -585,12 +585,50 @@ function purgeOldFiles_() {
   });
 }
 
+/** تصريح محل سريع من مشرف إعمار: بيشتغل على طول، ومتعلّم «محتاج مراجعة» لحد ما الإدارة تراجعه. المدة يوم لـ ٣ أيام من النهارده. */
+var QUICK_MAX_DAYS = 3;
+function saveQuick(token, d) {
+  var user = session_(token);
+  need_(user, ['emaar', 'admin']);
+  d = d || {};
+  var sec = config_().sectors.filter(function (x) { return String(x.id) === String(d.sector); })[0];
+  if (!sec) throw new Error('اختار المكان.');
+  var days = Math.max(1, Math.min(QUICK_MAX_DAYS, parseInt(d.days, 10) || 1));
+  if (!clean_(d.party, 150) && !clean_(d.description, 1500) && !(d.people || []).length) throw new Error('اكتب اسم المحل أو التفاصيل أو الأسماء.');
+  return withLock_(function () {
+    var old = d.id ? rows_('Docs').filter(function (x) { return x.id === d.id; })[0] : null;
+    if (d.id && !old) throw new Error('التصريح مش موجود.');
+    if (old && user.role !== 'admin' && (old.createdBy !== user.username || old.review !== 'pending')) throw new Error('تقدر تعدّل التصاريح اللي إنت ضفتها بس، وقبل ما الإدارة تراجعها.');
+    var from = old ? old.from : today_();
+    var to = Utilities.formatDate(new Date(new Date(from + 'T12:00:00Z').getTime() + (days - 1) * 864e5), 'UTC', 'yyyy-MM-dd');
+    var row = old || { id: Utilities.getUuid().slice(0, 8), createdAt: now_(), createdBy: user.username, createdByName: user.name, status: 'active', type: 'retail', gates: '', workHours: '' };
+    row.sector = String(sec.id); row.party = clean_(d.party, 150); row.description = clean_(d.description, 1500); row.notes = clean_(d.notes, 500);
+    row.from = from; row.to = to; row.updatedAt = now_(); row.review = 'pending';
+    row.people = JSON.stringify(cleanList_(d.people, ['name', 'nid', 'phone', 'role'], 40));
+    row.vehicles = JSON.stringify(cleanList_(d.vehicles, ['plate', 'model', 'color', 'owner'], 15));
+    row.files = JSON.stringify(ownFiles_(d.files));
+    if (old) update_('Docs', old._row, row); else append_('Docs', row);
+    return { id: row.id, to: to };
+  });
+}
+/** الإدارة راجعت تصريح مشرف إعمار ← العلامة بتتشال */
+function reviewDoc(token, id) {
+  need_(session_(token), ['admin', 'entry']);
+  return withLock_(function () {
+    var d = rows_('Docs').filter(function (x) { return x.id === id; })[0];
+    if (!d) throw new Error('التصريح مش موجود.');
+    d.review = ''; update_('Docs', d._row, d);
+    return true;
+  });
+}
+
 function cancelDoc(token, id, reason) {
   var user = session_(token);
-  need_(user, ['admin', 'entry']);
+  need_(user, ['admin', 'entry', 'emaar']);
   return withLock_(function () {
     var d = rows_('Docs').filter(function (x) { return x.id === id; })[0];
     if (!d) throw new Error('المستند مش موجود.');
+    if (user.role === 'emaar' && (d.createdBy !== user.username || d.review !== 'pending')) throw new Error('تقدر تلغي التصاريح اللي إنت ضفتها بس، وقبل ما الإدارة تراجعها.');
     d.status = 'cancelled'; d.cancelReason = clean_(reason, 200); d.updatedAt = now_();
     update_('Docs', d._row, d);
     return true;
@@ -853,11 +891,16 @@ function hasMainGate_(d) {
   return !list.length || list.some(function (g) { return MAIN_GATES.indexOf(g) >= 0; });
 }
 /** نص إيميل ملصوق (تصريح محل أو غيره) ← نفس قراية الملفات */
-function parseText(token, text) {
+function parseText(token, text, force) {
   var user = session_(token);
-  need_(user, ['admin', 'entry']);
+  need_(user, ['admin', 'entry', 'emaar']);
   text = String(text || '').slice(0, 20000);
-  var f = parseDoc_(text, '', config_().sectors);
+  var secs = config_().sectors, f = parseDoc_(text, '', secs);
+  if (force === 'retail') {   // تصريح محل سريع (مشرف إعمار): أي كلام ← محل، والمكان من الأماكن التجارية بس
+    var com = secs.filter(function (x) { return x.kind === 'تجاري'; });
+    if (f.type !== 'retail') { f.type = 'retail'; f.description = text.trim().slice(0, 1500); f.people = namesFrom_(text).map(function (n) { return { name: n, nid: '', phone: '', role: '' }; }); }
+    if (!com.some(function (x) { return String(x.id) === String(f.sector); })) f.sector = matchSector_(text, 'retail', com) || fuzzySector_(text, com);
+  }
   var us = f.type !== 'retail' && f.unit ? unitSectors_(f.unit) : [];
   if (us.length === 1) f.sector = us[0];
   if (f.type === 'retail') arabize_(f);
