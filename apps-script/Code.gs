@@ -1079,6 +1079,48 @@ function sig_(d) {
   return [d.type, d.from, d.to, n(d.unit), d.type === 'delegation' ? n(d.party) + '|' + n(d.title) : n(d.description)].join('|');
 }
 
+/** هوية تصريح العمل: النوع + تاريخ البداية + رقم الوحدة + الشركة + نوع الشغل.
+ *  مش بيدخل فيها اسم المكان ولا القطاع ولا تاريخ النهاية — دول بيتعدلوا في الشيت، فلو اتغيروا التصريح بيتحدّث بدل ما يتكرر. */
+function isWork_(t) { return WORK_TYPES.indexOf(t) >= 0 || t === 'other'; }
+function idKey_(d) {
+  var n = function (v) { return String(v || '').toLowerCase().replace(/[٠-٩]/g, function (c) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(c); }).replace(/[أإآ]/g, 'ا').replace(/[\s\-_\/\\.·:،,()]/g, '').slice(0, 80); };
+  var u = String(d.unit || ''), code = u.indexOf('·') >= 0 ? u.split('·').pop() : u;
+  return [d.type, d.from, n(code), n(d.party), n(d.description)].join('|');
+}
+function dupGroups_() {
+  var g = {};
+  rows_('Docs').forEach(function (d) { if (isWork_(d.type) && d.status !== 'cancelled') (g[idKey_(d)] = g[idKey_(d)] || []).push(d); });
+  return Object.keys(g).map(function (k) { return g[k]; }).filter(function (a) { return a.length > 1; });
+}
+/** عدّ التصاريح المكررة اللي على البرنامج (للأدمن) */
+function scanDupes(token) {
+  need_(session_(token), ['admin']);
+  var gs = dupGroups_();
+  return { groups: gs.length, extra: gs.reduce(function (n, a) { return n + a.length - 1; }, 0),
+    sample: gs.slice(0, 8).map(function (a) { return { unit: a[0].unit, from: a[0].from, tos: a.map(function (d) { return d.to; }), desc: a[0].description, n: a.length }; }) };
+}
+/** مسح المكرر: بيفضل تصريح واحد من كل مجموعة (آخر تاريخ نهاية وآخر مكان/قطاع)، وحركات البوابات واللقطات بتتنقل عليه */
+function fixDupes(token) {
+  need_(session_(token), ['admin']);
+  return withLock_(function () {
+    var gs = dupGroups_(), drop = {}, keepOf = {};
+    gs.forEach(function (a) {
+      a.sort(function (x, y) { return x.to !== y.to ? (x.to < y.to ? -1 : 1) : x._row - y._row; });
+      var keep = a[a.length - 1];
+      a.slice(0, -1).forEach(function (d) { drop[d.id] = d; keepOf[d.id] = keep.id; });
+    });
+    var ids = Object.keys(drop);
+    if (!ids.length) return { removed: 0 };
+    var moved = 0;
+    ['Moves', 'Snaps', 'Acks'].forEach(function (name) {
+      rows_(name).forEach(function (m) { if (keepOf[m.docId]) { m.docId = keepOf[m.docId]; update_(name, m._row, m); moved++; } });
+    });
+    var sh = sheet_('Docs');
+    ids.map(function (id) { return drop[id]._row; }).sort(function (a, b) { return b - a; }).forEach(function (r) { sh.deleteRow(r); });
+    return { removed: ids.length, groups: gs.length, moved: moved };
+  });
+}
+
 // ===== مسح كل تصاريح العمل (وحدة / مشروعات / مرافق) نهائيًا — للأدمن بس =====
 // التفويضات وتصاريح المحلات وأي نوع تاني بيفضلوا زي ما هما. بيتمسح معاهم الاطّلاعات وحركات البوابات ولقطات CCTV بتاعتهم.
 var WORK_TYPES = ['unit', 'project', 'facility'];
@@ -1123,13 +1165,27 @@ function importDocs(token, rows, source) {
       secs = rows_('Sectors');
     }
     var ids = {}; secs.forEach(function (x) { ids[x.id] = 1; });
-    var seen = {}, seenRef = {};
-    rows_('Docs').forEach(function (d) { seen[sig_(d)] = 1; if (d.refNo) seenRef[d.refNo] = 1; });
-    var sh = sheet_('Docs'), h = header_(sh), out = [], skipped = 0, bad = 0, by = clean_(source || 'استيراد', 60);
+    var seen = {}, seenRef = {}, byId = {};
+    rows_('Docs').forEach(function (d) {
+      seen[sig_(d)] = 1; if (d.refNo) seenRef[d.refNo] = 1;
+      if (isWork_(d.type) && d.status !== 'cancelled') { var k0 = idKey_(d); if (!byId[k0] || byId[k0].to < d.to) byId[k0] = d; }
+    });
+    var sh = sheet_('Docs'), h = header_(sh), news = [], skipped = 0, bad = 0, updated = 0, by = clean_(source || 'استيراد', 60);
     rows.forEach(function (r) {
       var o = { type: r.type, sector: String(r.sector || ''), unit: clean_(r.unit, 120), party: clean_(r.party, 150), from: r.from, to: r.to,
         title: clean_(r.title, 200), description: clean_(r.description, 1500), notes: clean_(r.notes, 500), refNo: clean_(r.refNo, 60) };
       if (!TYPES[o.type] || !ids[o.sector] || !isDate_(o.from) || !isDate_(o.to)) { bad++; return; }
+      if (isWork_(o.type)) {   // نفس التصريح متسجل قبل كده: لو المكان أو القطاع أو تاريخ النهاية اتغيروا في الشيت يتحدّث، غير كده يتساب
+        var ex = byId[idKey_(o)];
+        if (ex) {
+          if (ex.to !== o.to || String(ex.sector) !== o.sector || ex.unit !== o.unit) {
+            ex.to = o.to; ex.sector = o.sector; ex.unit = o.unit;
+            if (ex._row) update_('Docs', ex._row, ex);
+            updated++;
+          } else skipped++;
+          return;
+        }
+      }
       var k = sig_(o);
       if (seen[k] || (o.refNo && seenRef[o.refNo])) { skipped++; return; }
       seen[k] = 1; if (o.refNo) seenRef[o.refNo] = 1;
@@ -1138,10 +1194,12 @@ function importDocs(token, rows, source) {
       o.createdBy = user.username; o.createdByName = 'استيراد · ' + by; o.status = 'active';
       o.people = JSON.stringify(cleanList_(r.people, ['name', 'nid', 'phone', 'role'], 40));
       o.vehicles = '[]';
-      out.push(h.map(function (k2) { return out_(o[k2]); }));
+      news.push(o);
+      if (isWork_(o.type)) byId[idKey_(o)] = o;   // مكرر جوه نفس الملف ← بيتدمج في ده
     });
+    var out = news.map(function (o) { return h.map(function (k2) { return out_(o[k2]); }); });
     if (out.length) sh.getRange(sh.getLastRow() + 1, 1, out.length, h.length).setValues(out);
-    return { added: out.length, skipped: skipped, bad: bad };
+    return { added: out.length, skipped: skipped, bad: bad, updated: updated };
   });
 }
 

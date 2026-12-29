@@ -252,6 +252,13 @@
         <button class="btn sec" id="fixScan" style="margin-top:10px">🔍 افحص القطاعات</button>
         <div id="fixRes" style="margin-top:10px"></div>
       </div>
+      <div class="box">
+        <b>🧹 التصاريح المكررة</b>
+        <p class="muted">بيدوّر على تصاريح العمل المتسجلة أكتر من مرة (نفس الوحدة والشركة ونوع الشغل وتاريخ البداية)، ويسيب واحد بس: آخر تاريخ نهاية وآخر مكان. حركات البوابات واللقطات بتتنقل عليه.</p>
+        <button class="btn sec" id="dupScan" type="button">🔍 دوّر على المكرر</button>
+        <div class="status" id="dupSt" style="margin-top:8px"></div>
+        <button class="btn hide" id="dupGo" type="button" style="margin-top:8px">امسح المكرر</button>
+      </div>
       <div class="box" style="border-color:var(--bad,#b42318)">
         <b>🗑️ مسح نهائي لنوع كامل</b>
         <p class="muted">اختار النوع: بيتمسح نهائي هو ومعاه الاطّلاعات وحركات البوابات ولقطات CCTV بتاعته. الأنواع التانية وتصاريح المحلات مش بيتلمسوا. مفيش رجوع بعد المسح.</p>
@@ -1783,21 +1790,38 @@
     }).catch(function(e){ inp.value = ''; st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; });
   };
   $('#impGo').onclick = function(){
-    var rows = impRows, st = $('#impSt'), btn = this, i = 0, tot = { added: 0, skipped: 0, bad: 0 };
+    var rows = impRows, st = $('#impSt'), btn = this, i = 0, tot = { added: 0, skipped: 0, bad: 0, updated: 0 };
     if (!rows) return;
     btn.classList.add('hide'); $('#impFile').disabled = true;
     (function next(){
       if (i >= rows.length) {
         $('#impFile').disabled = false; impRows = null; st.className = 'status ok';
-        st.textContent = '✓ خلص: اتضاف ' + tot.added + (tot.skipped ? ' · كان متسجل قبل كده ' + tot.skipped : '') + (tot.bad ? ' · ناقص بيانات ' + tot.bad : '');
+        st.textContent = '✓ خلص: اتضاف ' + tot.added + (tot.updated ? ' · اتحدّث (المكان أو القطاع أو تاريخ النهاية اتغير) ' + tot.updated : '') + (tot.skipped ? ' · كان متسجل قبل كده ' + tot.skipped : '') + (tot.bad ? ' · ناقص بيانات ' + tot.bad : '');
         call('resume', token).then(function(x){ cfg = x.config; buildSelects(); renderSectors(); refresh(); });
         return;
       }
       st.className = 'status'; st.textContent = '⏳ بيستورد ' + Math.min(i + 300, rows.length) + ' من ' + rows.length + '...';
       call('importDocs', token, rows.slice(i, i + 300), impSrc).then(function(x){
-        tot.added += x.added; tot.skipped += x.skipped; tot.bad += x.bad; i += 300; next();
+        tot.added += x.added; tot.skipped += x.skipped; tot.bad += x.bad; tot.updated += x.updated || 0; i += 300; next();
       }).catch(function(e){ $('#impFile').disabled = false; st.className = 'status warn'; st.textContent = '⚠️ وقف عند ' + i + ': ' + e.message + ' — ارفع الملف تاني يكمّل من غير تكرار.'; });
     })();
+  };
+  $('#dupScan').onclick = function(){
+    var b = this, st = $('#dupSt'); b.disabled = true; st.className = 'status'; st.textContent = '⏳ بيدوّر...'; $('#dupGo').classList.add('hide');
+    call('scanDupes', token).then(function(r){
+      if (!r.extra) { st.className = 'status ok'; st.textContent = '✓ مفيش تصاريح مكررة.'; return; }
+      st.className = 'status warn';
+      st.innerHTML = '⚠️ فيه <b>' + r.extra + '</b> تصريح زيادة في ' + r.groups + ' مجموعة. أمثلة:<br>' + r.sample.map(function(x){ return '• ' + esc(x.unit) + ' · ' + esc(x.desc) + ' · من ' + fmtD(x.from) + ' (' + x.n + ' مرات، النهاية: ' + x.tos.map(fmtD).join(' / ') + ')'; }).join('<br>');
+      $('#dupGo').classList.remove('hide');
+    }).catch(function(e){ st.className = 'status warn'; st.textContent = '⚠️ ' + e.message; }).then(function(){ b.disabled = false; });
+  };
+  $('#dupGo').onclick = function(){
+    var b = this;
+    ask('هيتمسح التصاريح الزيادة ويفضل واحد من كل مجموعة. نكمّل؟', { ok: 'امسح المكرر', danger: true }).then(function(ok){
+      if (!ok) return; b.disabled = true; $('#dupSt').textContent = '⏳ بيمسح...';
+      call('fixDupes', token).then(function(r){ $('#dupSt').className = 'status ok'; $('#dupSt').textContent = '✅ اتمسح ' + r.removed + ' تصريح مكرر' + (r.moved ? ' واتنقلت ' + r.moved + ' حركة/لقطة على التصريح اللي فضل' : '') + '.'; b.classList.add('hide'); refresh(); })
+        .catch(function(e){ $('#dupSt').textContent = '⚠️ ' + e.message; }).then(function(){ b.disabled = false; });
+    });
   };
   // ===== كشف الوحدات وتصحيح القطاعات =====
   var UNIT_TAB = { 'marina front & views': 'Marina Front & Marina Views', 'faya & lea': 'Lea & Faya', 'victoria': 'Vectoria' };   // بالاسم مش بالرقم
