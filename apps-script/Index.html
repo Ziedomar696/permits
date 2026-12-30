@@ -247,13 +247,13 @@
       <div class="chips" id="rTabs" style="margin-bottom:10px"></div>
       <div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
         <button class="btn sec sm" id="xBtn" type="button">⬇️ Excel للصفحة دي</button>
-        <button class="btn sec sm" id="pBtn" type="button">🖨️ تقرير اليوم (طباعة / PDF)</button>
+        <button class="btn sec sm" id="pBtn" type="button">🖨️ طباعة التقرير (حسب الفلتر) / PDF</button>
         <button class="btn ghost sm hide" id="xDrive" type="button" title="لو التحميل ماشتغلش">💾 احفظ آخر Excel في Drive</button>
         <button class="btn ghost sm" id="rRef" type="button">🔄 تحديث</button>
       </div>
       <div class="rep-f" id="rFilters">
         <label>الفترة (حسب تاريخ البداية)<select id="rP">
-          <option value="month">الشهر ده</option><option value="30">آخر ٣٠ يوم</option><option value="90">آخر ٣ شهور</option>
+          <option value="today">النهارده</option><option value="yesterday">امبارح</option><option value="7">آخر ٧ أيام</option><option value="month">الشهر ده</option><option value="30">آخر ٣٠ يوم</option><option value="90">آخر ٣ شهور</option>
           <option value="year">السنة دي</option><option value="all">الكل</option><option value="custom">فترة مخصصة</option></select></label>
         <label class="rC hide">من<input type="date" id="rFrom"></label>
         <label class="rC hide">إلى<input type="date" id="rTo"></label>
@@ -1575,6 +1575,9 @@
   function addDays(ymd, n){ var d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
   function period(){
     var t = rep.today, p = $('#rP').value;
+    if (p === 'today') return [t, t];
+    if (p === 'yesterday') return [addDays(t, -1), addDays(t, -1)];
+    if (p === '7') return [addDays(t, -6), t];
     if (p === 'month') return [t.slice(0, 8) + '01', t];
     if (p === '30') return [addDays(t, -29), t];
     if (p === '90') return [addDays(t, -89), t];
@@ -1986,26 +1989,41 @@
   }
   var lastX = null;
 
-  // ===== تقرير اليوم للطباعة =====
+  // ===== تقرير للطباعة: حسب الفلتر المفتوح (الفترة والقطاع والنوع) =====
   function dailyReport(){
-    var t = rep.today, keep = rtab, keepP = $('#rP').value, keepS = $('#rSec').value;
-    var A = rep.docs.filter(function(d){ return d.status !== 'cancelled' && d.status !== 'closed' && d.from <= t && d.to >= t; });
-    var mv = allMoves().filter(function(x){ return x.m.day === t; }), ins = insideNow(t, '');
-    var rt = (rep.reports || []).filter(function(r){ return String(r.createdAt).slice(0, 10) === t; });
-    var vio = violations(rep.docs, [t, t]);
-    var ending = A.filter(function(d){ return d.to <= addDays(t, 1); });
+    var t = rep.today, pr = period(), fs = $('#rSec').value, ft = rtab === 'over' ? $('#rType').value : '';
+    var lo = pr[0] === '0000-01-01' ? '' : pr[0], hi = pr[1] === '9999-12-31' ? t : pr[1];
+    var inP = function(day){ return day >= pr[0] && day <= pr[1]; }, secOK = function(x){ return !fs || String(x) === fs; };
+    var one = lo && lo === hi, withToday = (!lo || lo <= t) && hi >= t;
+    var docs = rep.docs.filter(function(d){ return secOK(d.sector) && (!ft || d.type === ft); });
+    var A = docs.filter(function(d){ return d.status !== 'cancelled' && d.status !== 'closed' && d.from <= hi && d.to >= (lo || '0000-01-01'); });   // كان ساري في الفترة
+    var newP = docs.filter(function(d){ return inP(d.from); });
+    var mv = allMoves().filter(function(x){ return secOK(x.o.sector) && inP(x.m.day) && (!ft || x.rep || x.o.type === ft); });
+    var ins = withToday ? insideNow(t, fs).filter(function(x){ return !ft || x.rep || x.o.type === ft; }) : [];
+    var rt = ft ? [] : (rep.reports || []).filter(function(r){ return secOK(r.sector) && inP(String(r.createdAt).slice(0, 10)); });
+    var vio = violations(docs, pr);
+    var ending = withToday ? A.filter(function(d){ return d.to >= t && d.to <= addDays(t, 1); }) : docs.filter(function(d){ return d.status !== 'cancelled' && inP(d.to); });
+    var pend = docs.filter(function(d){ return d.status !== 'cancelled' && d.review === 'pending'; });
     var g = {}; mv.forEach(function(x){ var k = gateName(x.m), o = g[k] = g[k] || [0, 0]; o[x.m.kind === 'in' ? 0 : 1]++; });
+    var rc = { open: 0, done: 0, stuck: 0, noshow: 0, x: 0 }; rt.forEach(function(r){ rc[rState(r)]++; });
     var T = function(title, head, rows){ return '<h3>' + esc(title) + ' (' + rows.length + ')</h3>' + (rows.length ? '<table><tr>' + head.map(function(x){ return '<th>' + esc(x) + '</th>'; }).join('') + '</tr>' + rows.map(function(r){ return '<tr>' + r.map(function(c){ return '<td>' + esc(cellT(c)) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>' : '<p>—</p>'); };
     var box = function(n, l){ return '<div class="pt"><b>' + n + '</b><span>' + l + '</span></div>'; };
-    var html = '<h2>تقرير يوم ' + fmtD(t) + ' — تصاريح وتفويضات مراسي</h2><p class="pm">اتطبع ' + new Date().toLocaleString('ar-EG') + ' · ' + esc(user.name || '') + '</p>' +
-      '<div class="pts">' + box(A.filter(function(d){ return WORKT.indexOf(d.type) >= 0; }).length, 'تصاريح عمل سارية') + box(A.filter(function(d){ return d.type === 'delegation'; }).length, 'تفويضات سارية') + box(A.filter(function(d){ return d.type === 'retail'; }).length, 'تصاريح محلات سارية') +
-      box(mv.filter(function(x){ return x.m.kind === 'in'; }).length, 'دخول') + box(mv.filter(function(x){ return x.m.kind === 'out'; }).length, 'خروج') + box(ins.length, 'جوه لحد دلوقتي') + box(rt.length, 'بلاغات كول سنتر النهارده') + box(vio.list.length, 'مخالفات مواعيد') + '</div>' +
-      T('الحركة على البوابات', ['البوابة', 'دخول', 'خروج'], Object.keys(g).map(function(k){ return [k, g[k][0], g[k][1]]; })) +
-      T('جوه لحد دلوقتي', ['من الساعة', 'البوابة', 'التصريح', 'القطاع'], ins.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; })) +
+    var when = one ? 'يوم ' + fmtD(lo) : (lo ? 'من ' + fmtD(lo) : 'من الأول') + ' إلى ' + fmtD(hi);
+    var filt = [fs ? 'القطاع: ' + secName(fs) : 'كل القطاعات', ft ? 'النوع: ' + cfg.types[ft] : ''].filter(String).join(' · ');
+    var cnt = function(types){ return A.filter(function(d){ return types.indexOf(d.type) >= 0; }).length; };
+    var html = '<h2>تقرير ' + when + ' — تصاريح وتفويضات مراسي</h2><p class="pm">' + esc(filt) + ' · اتطبع ' + new Date().toLocaleString('ar-EG') + ' · ' + esc(user.name || '') + '</p>' +
+      '<div class="pts">' +
+      (ft ? box(A.length, 'ساري في الفترة') + box(newP.length, 'اتسجل في الفترة') : box(cnt(WORKT), 'تصاريح عمل سارية') + box(cnt(['delegation']), 'تفويضات سارية') + box(cnt(['retail']), 'تصاريح محلات سارية') + box(newP.length, 'تصاريح اتسجلت في الفترة')) +
+      box(mv.filter(function(x){ return x.m.kind === 'in'; }).length, 'دخول') + box(mv.filter(function(x){ return x.m.kind === 'out'; }).length, 'خروج') +
+      (withToday ? box(ins.length, 'جوه لحد دلوقتي') : '') + box(vio.list.length, 'مخالفات مواعيد') +
+      (ft ? '' : box(rt.length, 'بلاغات كول سنتر') + box(rc.stuck + rc.noshow, 'بلاغات خلصت من غير خروج')) + '</div>' +
+      T('الحركة على البوابات', ['البوابة', 'دخول', 'خروج'], Object.keys(g).sort(function(a, b){ return (g[b][0] + g[b][1]) - (g[a][0] + g[a][1]); }).map(function(k){ return [k, g[k][0], g[k][1]]; })) +
+      (withToday ? T('جوه لحد دلوقتي', ['من الساعة', 'البوابة', 'التصريح', 'القطاع'], ins.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; })) : '') +
       T('مخالفات المواعيد', VHEAD, vioRows(vio)) +
-      T('بلاغات الكول سنتر النهارده', RHEAD, rt.map(rRow)) +
-      T('بينتهي النهارده وبكره', DHEAD, ending.map(function(d){ return dRow(d, t); })) +
-      T('تصاريح محلات محتاجة مراجعة', DHEAD, rep.docs.filter(function(d){ return d.status !== 'cancelled' && d.review === 'pending'; }).map(function(d){ return dRow(d, t); }));
+      (ft ? '' : T('بلاغات الكول سنتر', RHEAD, rt.map(rRow))) +
+      T(withToday ? 'بينتهي النهارده وبكره' : 'انتهى في الفترة', DHEAD, ending.map(function(d){ return dRow(d, t); })) +
+      (one ? T('التصاريح اللي اتسجلت', DHEAD, newP.map(function(d){ return dRow(d, t); })) : '') +
+      T('تصاريح محلات محتاجة مراجعة', DHEAD, pend.map(function(d){ return dRow(d, t); }));
     var pa = $('#printArea'); pa.innerHTML = html;
     document.body.classList.add('printing');
     var done = function(){ document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
