@@ -201,9 +201,9 @@
       </div>
       <div class="box">
         <div class="grid">
-          <label>نوع المستند<select id="f-type"></select></label>
+          <label>نوع التصريح<select id="f-type"></select></label>
           <label>القطاع <small>(بيروح لمشرفينه)</small><select id="f-sector"></select></label>
-          <label class="hide">رقم المستند<input id="f-refNo" dir="auto"></label>
+          <label class="hide">رقم التصريح<input id="f-refNo" dir="auto"></label>
           <label id="l-unit">رقم الوحدة / المكان<input id="f-unit" dir="auto"></label>
           <label id="l-party">الاسم<input id="f-party"></label>
           <label class="hide">تليفون<input id="f-contact" dir="ltr" inputmode="tel"></label>
@@ -273,7 +273,7 @@
     <section id="v-sectors" class="hide">
       <div class="box">
         <div class="row" style="justify-content:space-between"><b>القطاعات والأماكن التجارية</b><button class="btn sm" id="newSector">+ قطاع / مكان</button></div>
-        <p class="muted">الكلمات المفتاحية بيستخدمها البرنامج عشان يعرف القطاع لوحده من المستند (مثلًا: celia, سيليا). افصل بينهم بفاصلة.</p>
+        <p class="muted">الكلمات المفتاحية بيستخدمها البرنامج عشان يعرف القطاع لوحده من التصريح (مثلًا: celia, سيليا). افصل بينهم بفاصلة.</p>
         <div id="sectors"></div>
       </div>
       <div class="box">
@@ -830,7 +830,7 @@
     }
     if (a === 'edit') { fillForm(d); go('add'); }
     if (a === 'cancel') {
-      ask('إلغاء "' + (d.title || cfg.types[d.type]) + '"؟ هيختفي من الساري عند المشرفين.', { input: 'سبب الإلغاء (اختياري)', ok: 'إلغاء المستند', danger: true }).then(function(r){
+      ask('إلغاء "' + (d.title || cfg.types[d.type]) + '"؟ هيختفي من الساري عند المشرفين.', { input: 'سبب الإلغاء (اختياري)', ok: 'إلغاء التصريح', danger: true }).then(function(r){
         if (r === null) return;
         call('cancelDoc', token, id, r).then(function(){ toast('اتلغى'); refresh(); }).catch(function(e){ toast(e.message); });
       });
@@ -1330,7 +1330,7 @@
     if (!isPdf && !/^image\//.test(file.type)) return toast('ارفع صورة أو PDF بس.');
     if (file.size > 15 * 1024 * 1024) return toast('الملف أكبر من ١٥ ميجا.');
     var pv = $('#pv'); pv.innerHTML = ''; pv.classList.remove('hide');
-    var st = $('#scanSt'); st.className = 'status'; st.textContent = '⏳ بيقرا المستند...';
+    var st = $('#scanSt'); st.className = 'status'; st.textContent = '⏳ بيقرا التصريح...';
     var name = file.name || 'scan', mime = isPdf ? 'application/pdf' : 'image/jpeg', pageImg = '';
     var prep = isPdf
       ? file.arrayBuffer().then(function(buf){ var bytes = new Uint8Array(buf); return renderPdf(bytes.slice(), pv, 3).then(function(c){ pageImg = canvasB64(c); return new Blob([bytes], { type: mime }); }); })
@@ -1539,7 +1539,7 @@
       toast(editingId ? 'اتحفظ التعديل وهيظهر للمشرفين كتحديث' : 'اتحفظ واتبعت لمشرفي ' + secName(d.sector));
       resetForm(); chip = 'all'; go('list'); refresh();
     }).catch(function(e){
-      if (/^DUP:/.test(e.message)) return ask('فيه مستند متسجل قبل كده بنفس البيانات (' + e.message.slice(4) + '). تسجّله تاني؟', { ok: 'أيوه سجّله' }).then(function(r){ if (r) save(true); });
+      if (/^DUP:/.test(e.message)) return ask('فيه تصريح متسجل قبل كده بنفس البيانات (' + e.message.slice(4) + '). تسجّله تاني؟', { ok: 'أيوه سجّله' }).then(function(r){ if (r) save(true); });
       $('#ferr').textContent = e.message;
     }).then(function(){ b.disabled = false; });
   }
@@ -1734,16 +1734,16 @@
       var pend = live.filter(function(d){ return d.review === 'pending'; });
       h += '<p class="muted">' + pnote + ' · دوس على أي رقم تشوف القايمة</p>';
       h += tiles([
-        tile(P.length, 'مستندات في الفترة', dList('مستندات في الفترة', P, t)),
+        tile(P.length, 'تصاريح في الفترة', dList('تصاريح في الفترة', P, t)),
         tile(A.length, 'ساري النهارده', dList('ساري النهارده', A, t)),
         tile(soon.length, '⏰ بينتهي خلال ٣ أيام', dList('بينتهي خلال ٣ أيام', soon, t), soon.length ? 'warn' : ''),
         tile(P.filter(function(d){ return d.status === 'cancelled'; }).length, 'اتلغى في الفترة', dList('اتلغى في الفترة', P.filter(function(d){ return d.status === 'cancelled'; }), t)),
-        tile(todayIn.length, '🚪 دخول النهارده', { title: 'دخول النهارده', head: ['الساعة', 'البوابة', 'المستند', 'سجّل'], rows: todayIn.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), x.m.byName || '']; }) }),
-        tile(ins.length, '👷 جوه لحد دلوقتي', { title: 'جوه لحد دلوقتي', head: ['من الساعة', 'البوابة', 'المستند', 'القطاع'], rows: ins.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; }) }, ins.length ? 'warn' : ''),
+        tile(todayIn.length, '🚪 دخول النهارده', { title: 'دخول النهارده', head: ['الساعة', 'البوابة', 'التصريح', 'سجّل'], rows: todayIn.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), x.m.byName || '']; }) }),
+        tile(ins.length, '👷 جوه لحد دلوقتي', { title: 'جوه لحد دلوقتي', head: ['من الساعة', 'البوابة', 'التصريح', 'القطاع'], rows: ins.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; }) }, ins.length ? 'warn' : ''),
         tile(reps.filter(function(r){ return rState(r) === 'open'; }).length, '📞 بلاغات مفتوحة', { title: 'بلاغات كول سنتر مفتوحة', head: RHEAD, rows: reps.filter(function(r){ return rState(r) === 'open'; }).map(rRow) }),
         tile(pend.length, '🟡 محلات محتاجة مراجعة', dList('تصاريح محلات من مشرف إعمار محتاجة مراجعة', pend, t), pend.length ? 'warn' : '')
       ]);
-      h += timeline(P, function(d){ return d.from; }, pr[0], pr[1], t, 'عدد المستندات حسب تاريخ البداية');
+      h += timeline(P, function(d){ return d.from; }, pr[0], pr[1], t, 'عدد التصاريح حسب تاريخ البداية');
       h += charts2(chart('حسب النوع', countBy(P, function(d){ return cfg.types[d.type]; }), P.length, 'في الفترة'), chart('حسب القطاع', countBy(P, function(d){ return secName(d.sector); }), P.length, 'في الفترة'));
       h += tbl('⏰ بينتهي خلال ٣ أيام', DHEAD, soon.map(function(d){ return dRow(d, t); }));
     }
@@ -1853,12 +1853,12 @@
       var ppIn = mvP.filter(function(x){ return x.m.kind === 'in'; }).reduce(function(n, x){ return n + (x.rep ? 0 : (x.o.people || 0)); }, 0);
       h += '<p class="muted">' + pnote + '</p>';
       h += tiles([
-        tile(mvP.filter(function(x){ return x.m.kind === 'in'; }).length, '✅ دخول', { title: 'كل الدخول في الفترة', head: ['الوقت', 'البوابة', 'المستند', 'سجّل'], rows: mvP.filter(function(x){ return x.m.kind === 'in'; }).sort(function(a, b){ return a.m.at < b.m.at ? 1 : -1; }).map(function(x){ return [fmtT(x.m.at), gateName(x.m), oLabel(x), x.m.byName || '']; }) }),
-        tile(mvP.filter(function(x){ return x.m.kind === 'out'; }).length, '🚪 خروج', { title: 'كل الخروج في الفترة', head: ['الوقت', 'البوابة', 'المستند', 'سجّل'], rows: mvP.filter(function(x){ return x.m.kind === 'out'; }).sort(function(a, b){ return a.m.at < b.m.at ? 1 : -1; }).map(function(x){ return [fmtT(x.m.at), gateName(x.m), oLabel(x), x.m.byName || '']; }) }),
+        tile(mvP.filter(function(x){ return x.m.kind === 'in'; }).length, '✅ دخول', { title: 'كل الدخول في الفترة', head: ['الوقت', 'البوابة', 'التصريح', 'سجّل'], rows: mvP.filter(function(x){ return x.m.kind === 'in'; }).sort(function(a, b){ return a.m.at < b.m.at ? 1 : -1; }).map(function(x){ return [fmtT(x.m.at), gateName(x.m), oLabel(x), x.m.byName || '']; }) }),
+        tile(mvP.filter(function(x){ return x.m.kind === 'out'; }).length, '🚪 خروج', { title: 'كل الخروج في الفترة', head: ['الوقت', 'البوابة', 'التصريح', 'سجّل'], rows: mvP.filter(function(x){ return x.m.kind === 'out'; }).sort(function(a, b){ return a.m.at < b.m.at ? 1 : -1; }).map(function(x){ return [fmtT(x.m.at), gateName(x.m), oLabel(x), x.m.byName || '']; }) }),
         tile(ppIn, '👷 أفراد دخلوا', null),
-        tile(ins2.length, 'جوه لحد دلوقتي', { title: 'جوه لحد دلوقتي (دخل النهارده ومخرجش)', head: ['من الساعة', 'البوابة', 'المستند', 'القطاع'], rows: ins2.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; }) }, ins2.length ? 'warn' : ''),
+        tile(ins2.length, 'جوه لحد دلوقتي', { title: 'جوه لحد دلوقتي (دخل النهارده ومخرجش)', head: ['من الساعة', 'البوابة', 'التصريح', 'القطاع'], rows: ins2.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; }) }, ins2.length ? 'warn' : ''),
         tile(unusedG.length, '💤 تصاريح محدش دخل بيها', dList('تصاريح في الفترة مفيش عليها أي حركة', unusedG, t)),
-        tile(errs.length, '⚠️ أخطاء تسجيل', { title: 'أخطاء التسجيل', head: ['الوقت', 'البوابة', 'المستند', 'الخطأ', 'سجّل'], rows: errs }, errs.length ? 'warn' : ''),
+        tile(errs.length, '⚠️ أخطاء تسجيل', { title: 'أخطاء التسجيل', head: ['الوقت', 'البوابة', 'التصريح', 'الخطأ', 'سجّل'], rows: errs }, errs.length ? 'warn' : ''),
         tile(v2.list.length, '🚧 مخالفات مواعيد', { title: 'مخالفات المواعيد', head: VHEAD, rows: vioRows(v2) }, v2.list.length ? 'warn' : '')
       ]);
       h += tbl('كل بوابة', ['البوابة', 'النوع', 'دخول', 'خروج', 'أفراد دخلوا', 'أول حركة', 'آخر حركة'], Object.keys(g).sort(function(a, b){ return (g[b].i + g[b].o) - (g[a].i + g[a].o); }).map(function(k){ var o = g[k]; return [k, o.type === 'main' ? 'خارجية' : 'قطاع', o.i, o.o, o.p, { t: o.first || '', h: '<span dir="ltr">' + (o.first || '') + '</span>' }, { t: o.last || '', h: '<span dir="ltr">' + (o.last || '') + '</span>' }]; }));
@@ -1867,8 +1867,8 @@
       var hrs = []; for (var q = 6; q < 30; q++) hrs.push(q % 24);
       h += '<div class="box"><div class="ch-t">🔥 ساعات الزحمة (دخول + خروج)</div><div class="ch-s">كل مربع = عدد الحركات في اليوم والساعة دي · كل ما يغمق كل ما يزحم</div>' + (mvP.length ? '<div class="tw"><table class="heat"><tr><th></th>' + hrs.map(function(x){ return '<th>' + x + '</th>'; }).join('') + '</tr>' +
         [6, 0, 1, 2, 3, 4, 5].map(function(wd){ return '<tr><th>' + WEEK[wd] + '</th>' + hrs.map(function(x){ var n = grid[wd + '_' + x] || 0; return '<td title="' + WEEK[wd] + ' الساعة ' + x + ': ' + n + '" style="background:rgba(42,120,214,' + (n ? (0.12 + 0.88 * n / mx).toFixed(2) : 0) + ');color:' + (n / mx > .55 ? '#fff' : 'inherit') + '">' + (n || '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div>' : '<p class="muted">مفيش حركة في الفترة دي.</p>') + '</div>';
-      h += tbl('⚠️ أخطاء التسجيل', ['الوقت', 'البوابة', 'المستند', 'الخطأ', 'سجّل'], errs);
-      h += tbl('👷 جوه لحد دلوقتي', ['من الساعة', 'البوابة', 'المستند', 'القطاع'], ins2.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; }));
+      h += tbl('⚠️ أخطاء التسجيل', ['الوقت', 'البوابة', 'التصريح', 'الخطأ', 'سجّل'], errs);
+      h += tbl('👷 جوه لحد دلوقتي', ['من الساعة', 'البوابة', 'التصريح', 'القطاع'], ins2.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; }));
       h += tbl('💤 تصاريح محدش دخل بيها', DHEAD, unusedG.map(function(d){ return dRow(d, t); }), 100, 'تصاريح عمل ومحلات كانت سارية في الفترة ومفيش عليها ولا حركة (التفويضات مش داخلة)');
     }
 
@@ -2001,7 +2001,7 @@
       '<div class="pts">' + box(A.filter(function(d){ return WORKT.indexOf(d.type) >= 0; }).length, 'تصاريح عمل سارية') + box(A.filter(function(d){ return d.type === 'delegation'; }).length, 'تفويضات سارية') + box(A.filter(function(d){ return d.type === 'retail'; }).length, 'تصاريح محلات سارية') +
       box(mv.filter(function(x){ return x.m.kind === 'in'; }).length, 'دخول') + box(mv.filter(function(x){ return x.m.kind === 'out'; }).length, 'خروج') + box(ins.length, 'جوه لحد دلوقتي') + box(rt.length, 'بلاغات كول سنتر النهارده') + box(vio.list.length, 'مخالفات مواعيد') + '</div>' +
       T('الحركة على البوابات', ['البوابة', 'دخول', 'خروج'], Object.keys(g).map(function(k){ return [k, g[k][0], g[k][1]]; })) +
-      T('جوه لحد دلوقتي', ['من الساعة', 'البوابة', 'المستند', 'القطاع'], ins.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; })) +
+      T('جوه لحد دلوقتي', ['من الساعة', 'البوابة', 'التصريح', 'القطاع'], ins.map(function(x){ return [hm(x.m.at), gateName(x.m), oLabel(x), secName(x.o.sector)]; })) +
       T('مخالفات المواعيد', VHEAD, vioRows(vio)) +
       T('بلاغات الكول سنتر النهارده', RHEAD, rt.map(rRow)) +
       T('بينتهي النهارده وبكره', DHEAD, ending.map(function(d){ return dRow(d, t); })) +
@@ -2047,9 +2047,9 @@
       '<p class="muted" id="rhint" style="margin:8px 0 0"></p><div id="usecs" style="margin-top:10px"><label>القطاعات اللي هيستلمها</label><div class="secs">' + secs + '</div></div>' +
       (isNew ? '' : '<label style="margin-top:10px;display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="ua" style="width:auto;margin:0"' + (u.active ? ' checked' : '') + '>الحساب شغال</label>') +
       '<div class="err" id="uerr"></div><div class="row"><button class="btn" id="uok">حفظ</button><button class="btn ghost" id="uno">رجوع</button></div>');
-    var HINT = { admin: 'كل حاجة: إضافة وتعديل وإلغاء المستندات، والحسابات والقطاعات، والتقارير (هو بس اللي بيشوفها).',
-      entry: 'بيضيف ويعدّل ويلغي المستندات، وبيشوف كل القطاعات. مالوش دعوة بالحسابات والقطاعات.',
-      supervisor: 'بيشوف المستندات بتاعة قطاعاته بس، وبيدوس «تم الاطلاع». مايقدرش يضيف أو يعدّل.',
+    var HINT = { admin: 'كل حاجة: إضافة وتعديل وإلغاء التصاريح، والحسابات والقطاعات، والتقارير (هو بس اللي بيشوفها).',
+      entry: 'بيضيف ويعدّل ويلغي التصاريح، وبيشوف كل القطاعات. مالوش دعوة بالحسابات والقطاعات.',
+      supervisor: 'بيشوف التصاريح بتاعة قطاعاته بس، وبيدوس «تم الاطلاع». مايقدرش يضيف أو يعدّل.',
       emaar: 'بيشوف كل التصاريح والتفويضات في كل القطاعات، وبيسجّل بلاغات الكول سنتر، وبيضيف «تصريح محل سريع» (يوم لـ ٣ أيام) بيظهر للبوابات على طول ومتعلّم «محتاج مراجعة» للإدارة.',
       cctv: 'بيشوف التصاريح الساري النهارده في قطاعاته، ويرفع صورة العمالة من الكاميرا وقت دخول الوحدة ووقت الخروج.',
       main_gate: 'حساب بوابة خارجية: بيشوف تصاريح النهارده المسموح تدخل منها، ويسجّل دخول وخروج العمالة من القرية.',
@@ -2399,7 +2399,7 @@
       var g = {}, order = [];
       list.forEach(function(d){ var k = (d.weak ? 'w:' : '') + d.sector + '>' + d.toSector; if (!g[k]) { g[k] = []; order.push(k); } g[k].push(d); });
       order.sort(function(a, b){ return (a.indexOf('w:') === 0) - (b.indexOf('w:') === 0) || g[b].length - g[a].length; });
-      $('#fixRes').innerHTML = '<p>لقيت <b>' + list.length + '</b> مستند وحدته متسجلة في قطاع غير قطاعها. اختار اللي يتنقل:</p>' + order.map(function(k){
+      $('#fixRes').innerHTML = '<p>لقيت <b>' + list.length + '</b> تصريح وحدته متسجلة في قطاع غير قطاعها. اختار اللي يتنقل:</p>' + order.map(function(k){
         var it = g[k], weak = k.indexOf('w:') === 0, a = k.replace(/^w:/, '').split('>');
         return '<details style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0"><summary style="cursor:pointer"><label style="display:inline-flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-fix="' + esc(k) + '"' + (weak ? '' : ' checked') + ' style="width:auto;margin:0"> من <b>' + esc(secName(a[0])) + '</b> ← لـ <b>' + esc(secName(a[1])) + '</b> (' + it.length + ')</label>' + (weak ? ' <span class="muted">⚠ رقم فيلا بس: الرقم ده مش موجود في ' + esc(secName(a[0])) + ' في الكشف، وموجود في ' + esc(secName(a[1])) + ' بس. راجعها قبل ما تعلّم عليها.</span>' : '') + '</summary>' +
           '<table style="margin-top:6px"><tr><th>النوع</th><th>الوحدة</th><th>الاسم</th><th>من</th><th>إلى</th></tr>' + it.map(function(d){ return '<tr><td>' + esc(cfg.types[d.type]) + '</td><td dir="ltr">' + esc(d.unit) + '</td><td>' + esc(d.party) + '</td><td>' + fmtD(d.from) + '</td><td>' + fmtD(d.to) + '</td></tr>'; }).join('') + '</table></details>';
@@ -2409,7 +2409,7 @@
         var ids = FIX.filter(function(d){ return keys.indexOf((d.weak ? 'w:' : '') + d.sector + '>' + d.toSector) >= 0; }).map(function(d){ return d.id; });
         if (!ids.length) return toast('اختار حاجة الأول.');
         var gb = this; gb.disabled = true; $('#fixSt').textContent = '⏳ بينقل ' + ids.length + '...';
-        call('applySectorFix', token, ids).then(function(r){ $('#fixSt').className = 'status ok'; $('#fixSt').textContent = '✓ اتنقل ' + r.moved + ' مستند لقطاعه الصح، ووصل لمشرفينه.'; refresh(); })
+        call('applySectorFix', token, ids).then(function(r){ $('#fixSt').className = 'status ok'; $('#fixSt').textContent = '✓ اتنقل ' + r.moved + ' تصريح لقطاعه الصح، ووصل لمشرفينه.'; refresh(); })
           .catch(function(e){ gb.disabled = false; $('#fixSt').className = 'status warn'; $('#fixSt').textContent = '⚠️ ' + e.message; });
       };
     }).catch(function(e){ $('#fixRes').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }).then(function(){ b.disabled = false; });

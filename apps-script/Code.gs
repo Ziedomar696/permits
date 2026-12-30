@@ -371,8 +371,8 @@ function config_() {
     sectors: rows_('Sectors').map(function (s) { return { id: s.id, name: s.name, kind: s.kind, keywords: s.keywords, gates: s.gates || '' }; }) };
 }
 
-// ===== المستندات =====
-// قطاع «All Marassi»: المستند بتاعه بيوصل لكل القطاعات والبوابات
+// ===== التصاريح =====
+// قطاع «All Marassi»: التصريح بتاعه بيوصل لكل القطاعات والبوابات
 var _allSec = null;
 function isAllSector_(id) {
   if (_allSec === null) { _allSec = {}; crows_('Sectors').forEach(function (s) { if (/^all\s*marassi$/i.test(String(s.name).trim())) _allSec[s.id] = 1; }); }
@@ -384,7 +384,7 @@ function canSee_(user, doc) {
   return user.sectors.indexOf('*') >= 0 || user.sectors.indexOf(String(doc.sector)) >= 0;
 }
 
-/** البلاغ بشكل المستند، علشان القايمة والكروت والبوابات والاطّلاع يشتغلوا عليه زي التصاريح. */
+/** البلاغ بشكل التصريح، علشان القايمة والكروت والبوابات والاطّلاع يشتغلوا عليه زي التصاريح. */
 function repAsDoc_(r) {
   var day = function (iso) { var t = new Date(iso); return isNaN(t) ? '' : Utilities.formatDate(t, TZ, 'yyyy-MM-dd'); };
   return { id: r.id, type: 'r_' + r.kind, refNo: '', sector: r.sector, unit: r.unit, party: '', contact: '',
@@ -429,7 +429,7 @@ function listDocs(token, opts) {
   docs.forEach(function (d) { if (d.type === 'retail') allDays[d.id] = 1; });   // تصاريح المحلات: البوابة بتشوف سجل الحركة كله طول مدة التصريح
   if (MOVE_VIEWERS.indexOf(user.role) >= 0 || isGate_(user.role))
     crows_('Moves').forEach(function (m) { if (isGate_(user.role) && m.day !== day && !allDays[m.docId]) return; (moveBy[m.docId] = moveBy[m.docId] || []).push(moveOut_(m)); });
-  var lastBy = {};   // آخر حركة لكل مستند على البوابة الخارجية وبوابة القطاع (من كل الأيام)
+  var lastBy = {};   // آخر حركة لكل تصريح على البوابة الخارجية وبوابة القطاع (من كل الأيام)
   crows_('Moves').forEach(function (m) { var o = lastBy[m.docId] = lastBy[m.docId] || {}; if (!o[m.gateType] || o[m.gateType].at < m.at) o[m.gateType] = moveOut_(m); });
   var renew = {};   // سجل التجديدات: كل فترات نفس تصريح العمل
   crows_('Docs').forEach(function (d) { if (isWork_(d.type) && d.status !== 'cancelled') (renew[renewKey_(d)] = renew[renewKey_(d)] || []).push({ id: d.id, from: d.from, to: d.to }); });
@@ -499,7 +499,7 @@ function saveDoc(token, d) {
   var user = session_(token);
   need_(user, ['admin', 'entry']);
   d = d || {};
-  if (!TYPES[d.type]) throw new Error('اختار نوع المستند.');
+  if (!TYPES[d.type]) throw new Error('اختار نوع التصريح.');
   var sectors = config_().sectors.map(function (s) { return s.id; });
   if (sectors.indexOf(String(d.sector)) < 0) throw new Error('اختار القطاع.');
   if (!isDate_(d.from) || !isDate_(d.to)) throw new Error('اكتب تاريخ البداية والنهاية.');
@@ -519,7 +519,7 @@ function saveDoc(token, d) {
     };
     if (d.id) {
       var old = rows_('Docs').filter(function (x) { return x.id === d.id; })[0];
-      if (!old) throw new Error('المستند مش موجود.');
+      if (!old) throw new Error('التصريح مش موجود.');
       for (var k in row) old[k] = row[k];
       update_('Docs', old._row, old);
       return { id: old.id };
@@ -627,7 +627,7 @@ function cancelDoc(token, id, reason) {
   need_(user, ['admin', 'entry', 'emaar']);
   return withLock_(function () {
     var d = rows_('Docs').filter(function (x) { return x.id === id; })[0];
-    if (!d) throw new Error('المستند مش موجود.');
+    if (!d) throw new Error('التصريح مش موجود.');
     if (user.role === 'emaar' && (d.createdBy !== user.username || d.review !== 'pending')) throw new Error('تقدر تلغي التصاريح اللي إنت ضفتها بس، وقبل ما الإدارة تراجعها.');
     d.status = 'cancelled'; d.cancelReason = clean_(reason, 200); d.updatedAt = now_();
     update_('Docs', d._row, d);
@@ -638,7 +638,7 @@ function cancelDoc(token, id, reason) {
 function ackDoc(token, id) {
   var user = session_(token);
   var d = findAny_(id).doc;
-  if (!d || !canSee_(user, d)) throw new Error('المستند مش موجود.');
+  if (!d || !canSee_(user, d)) throw new Error('التصريح مش موجود.');
   var since = d.updatedAt || d.createdAt;
   if (rows_('Acks').some(function (a) { return a.docId === id && a.username === user.username && a.at >= since; })) return true;
   return withLock_(function () {
@@ -931,7 +931,7 @@ function arabize_(f) {
   return f;
 }
 
-/** آخر حركة لمستند على نوع بوابات (main / sector) */
+/** آخر حركة لتصريح على نوع بوابات (main / sector) */
 function lastMove_(docId, gt) {
   return rows_('Moves').filter(function (m) { return m.docId === docId && m.gateType === gt; }).sort(function (a, b) { return a.at < b.at ? -1 : 1; }).pop() || null;
 }
@@ -1505,7 +1505,7 @@ function unitSector(token, unit) {
   need_(user, ['admin', 'entry', 'emaar']);
   return unitSectors_(unit);
 }
-/** المستندات اللي قطاعها مش زي قطاع وحدتها في الكشف (والوحدة معروفة لقطاع واحد بس). */
+/** التصاريح اللي قطاعها مش زي قطاع وحدتها في الكشف (والوحدة معروفة لقطاع واحد بس). */
 function scanSectorFix(token) {
   need_(session_(token), ['admin']);
   var out = [];
@@ -1554,7 +1554,7 @@ function deleteUser(token, username) {
     return true;
   });
 }
-/** مسح قطاع: لو عليه مستندات أو حسابات بيترفض وبيقول العدد (انقلهم الأول أو سيبه). */
+/** مسح قطاع: لو عليه تصاريح أو حسابات بيترفض وبيقول العدد (انقلهم الأول أو سيبه). */
 function deleteSector(token, id) {
   need_(session_(token), ['admin']);
   id = String(id || '');
