@@ -745,8 +745,9 @@ function uploadAttach(token, b64, mime, name) {
 // ===== التقارير =====
 function reportData(token) {
   var user = session_(token);
-  need_(user, ['admin', 'entry', 'emaar']);
-  var acks = {}, moves = {};
+  need_(user, ['admin']);   // التقارير لمدير النظام بس
+  var acks = {}, moves = {}, emaarU = {};
+  rows_('Users').forEach(function (u) { if (u.role === 'emaar') emaarU[u.username] = 1; });
   rows_('Acks').forEach(function (a) { (acks[a.docId] = acks[a.docId] || []).push({ u: a.username, at: a.at }); });
   rows_('Moves').forEach(function (m) { (moves[m.docId] = moves[m.docId] || []).push(moveOut_(m)); });
   return {
@@ -754,14 +755,22 @@ function reportData(token) {
     docs: rows_('Docs').map(function (d) {
       return { id: d.id, type: d.type, sector: d.sector, from: d.from, to: d.to, status: d.status, unit: d.unit, party: d.party,
         title: d.title || d.description, createdAt: d.createdAt, updatedAt: d.updatedAt || d.createdAt,
-        people: parseJson_(d.people).length, acks: acks[d.id] || [], workHours: d.workHours || '', moves: moves[d.id] || [], imp: /^استيراد/.test(d.createdByName || '') };
+        people: parseJson_(d.people).length, acks: acks[d.id] || [], workHours: d.workHours || '', moves: moves[d.id] || [], imp: /^استيراد/.test(d.createdByName || ''),
+        desc: d.type === 'retail' ? String(d.description || '').slice(0, 1500) : '', review: d.review || '', byEmaar: !!emaarU[d.createdBy], gates: d.gates || '' };
     }),
     supervisors: rows_('Users').filter(function (u) { return u.role === 'supervisor' && u.active === 'yes'; }).map(userObj_),
     reports: rows_('Reports').map(function (r) {   // بلاغات الكول سنتر للتقارير
       return { id: r.id, kind: r.kind, sector: r.sector, unit: r.unit, createdAt: r.createdAt, expiresAt: r.expiresAt, status: r.status,
-        closedAt: r.closedAt, closedByName: r.closedByName, createdByName: r.createdByName, moves: moves[r.id] || [], acks: acks[r.id] || [] };
+        closedAt: r.closedAt, closedByName: r.closedByName, createdByName: r.createdByName, moves: moves[r.id] || [], acks: acks[r.id] || [], text: String(r.details || '').slice(0, 120) };
     })
   };
+}
+
+/** لو تحميل الـ Excel من المتصفح ماشتغلش: بيتحفظ في Drive ويرجع لينك */
+function saveExport(token, b64, name) {
+  need_(session_(token), ['admin']);
+  var f = folder_().createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', clean_(name || 'تقرير.xlsx', 120)));
+  return { url: f.getUrl() };
 }
 
 // ===== الملفات والقراءة التلقائية =====
