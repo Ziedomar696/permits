@@ -16,6 +16,7 @@ var TZ = 'Africa/Cairo';
 var SCHEMA = {
   Users: ['username', 'name', 'role', 'sectors', 'hash', 'salt', 'active', 'createdAt', 'gate'],
   Sectors: ['id', 'name', 'kind', 'keywords', 'gates'],
+  Teams: ['id', 'delegate', 'nid', 'units', 'members', 'notes', 'createdAt', 'createdBy', 'createdByName', 'updatedAt'],
   Docs: ['id', 'createdAt', 'createdBy', 'createdByName', 'type', 'refNo', 'sector', 'unit', 'party', 'contact',
     'from', 'to', 'title', 'description', 'labor', 'people', 'vehicles', 'fileId', 'fileName', 'fileMime',
     'notes', 'status', 'cancelReason', 'updatedAt', 'workHours', 'gates', 'closeOnExit', 'closedAt', 'closedBy', 'closedByName', 'files', 'filesGone', 'review'],
@@ -764,6 +765,100 @@ function reportData(token) {
         closedAt: r.closedAt, closedByName: r.closedByName, createdByName: r.createdByName, moves: moves[r.id] || [], acks: acks[r.id] || [], text: String(r.details || '').slice(0, 120) };
     })
   };
+}
+
+// ===== فرق المفوضين (من الإقرارات) =====
+// الفريق: مفوض + وحداته + أسماء الناس اللي شغالين معاه. صلاحيته مربوطة بتفويضه الأساسي على كل وحدة.
+function tn_(v) { return String(v || '').toLowerCase().replace(/[٠-٩]/g, function (c) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(c); }).replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[\s\-_\/\\.·:،,()#]/g, ''); }
+function nameToks_(s) {
+  return String(s || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\u0621-\u064Aa-zA-Z\s]/g, ' ').replace(/(^|\s)(عبد|ابو)\s+/g, '$1$2')
+    .replace(/(^|\s)(ا|أ|م|د)\s*(?=\s)/g, ' ').trim().toLowerCase().split(/\s+/).filter(String);
+}
+/** نفس الشخص: الاسم الأقصر كله موجود في الأطول، وأول اسم زي بعض («احمد سامي» = «احمد سامي احمد دسوقي») */
+function sameName_(a, b) {
+  var x = nameToks_(a), y = nameToks_(b);
+  if (!x.length || !y.length) return false;
+  if (x.length > y.length) { var t = x; x = y; y = t; }
+  return x[0] === y[0] && x.every(function (w) { return y.indexOf(w) >= 0; });
+}
+function teamUnits_(units) { return String(units || '').split(/[,،;\n]+|\s+و\s+/).map(function (u) { return u.trim(); }).filter(String); }
+function unitHit_(docUnit, u) {
+  var du = String(docUnit || ''), code = tn_(du.indexOf('·') >= 0 ? du.split('·').pop() : du), k = tn_(u);
+  return !!k && (code === k || (k.length >= 3 && tn_(du).slice(-k.length) === k));
+}
+function teamLinks_(t, delegs, day) {
+  return teamUnits_(t.units).map(function (u) {
+    var byUnit = delegs.filter(function (d) { return unitHit_(d.unit, u); });
+    var mine = byUnit.filter(function (d) { return d._ppl.some(function (p) { return sameName_(p.name, t.delegate); }) || sameName_(d.party, t.delegate); });
+    var best = mine.sort(function (a, b) { return a.to < b.to ? 1 : -1; })[0];
+    if (best) return { unit: u, ok: best.to >= day && best.from <= day, to: best.to, from: best.from, sector: String(best.sector), owner: best.party, state: best.to < day ? 'ended' : best.from > day ? 'soon' : 'ok' };
+    var other = byUnit[0];
+    return { unit: u, ok: false, sector: other ? String(other.sector) : (unitSectors_(u)[0] || ''), state: other ? 'other' : 'none', owner: other ? other.party : '' };
+  });
+}
+function listTeams(token) {
+  var user = session_(token), day = today_();
+  var delegs = rows_('Docs').filter(function (d) { return d.type === 'delegation' && d.status !== 'cancelled'; });
+  delegs.forEach(function (d) { d._ppl = parseJson_(d.people); });
+  var out = rows_('Teams').map(function (t) {
+    var links = teamLinks_(t, delegs, day), ok = links.filter(function (l) { return l.ok; });
+    var secs = links.map(function (l) { return l.sector; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+    return { id: t.id, delegate: t.delegate, nid: t.nid, notes: t.notes, members: parseJson_(t.members), units: links, sectors: secs,
+      active: ok.length > 0, validTo: ok.map(function (l) { return l.to; }).sort().pop() || '', updatedAt: t.updatedAt, createdByName: t.createdByName };
+  }).filter(function (t) {
+    if (!scoped_(user.role)) return true;
+    return t.sectors.some(function (sec) { return canSee_(user, { sector: sec }); });
+  });
+  return { today: day, teams: out, canEdit: ['admin', 'entry'].indexOf(user.role) >= 0 };
+}
+function cleanTeam_(t) {
+  return { delegate: clean_(t.delegate, 120), nid: clean_(t.nid, 20).replace(/\D/g, ''), units: teamUnits_(t.units).join(', ').slice(0, 800), notes: clean_(t.notes, 500),
+    members: JSON.stringify(cleanList_(t.members, ['name', 'nid'], 200).filter(function (m) { return m.name; }).map(function (m) { m.nid = String(m.nid || '').replace(/\D/g, ''); return m; })) };
+}
+function saveTeam(token, t) {
+  var user = session_(token);
+  need_(user, ['admin', 'entry']);
+  var c = cleanTeam_(t || {});
+  if (!c.delegate) throw new Error('اكتب اسم المفوض.');
+  if (!c.units) throw new Error('اكتب الوحدات اللي معاه.');
+  return withLock_(function () {
+    var all = rows_('Teams'), old = t.id ? all.filter(function (x) { return x.id === t.id; })[0] : all.filter(function (x) { return tn_(x.delegate) === tn_(c.delegate); })[0];
+    var row = old || { id: Utilities.getUuid().slice(0, 8), createdAt: now_(), createdBy: user.username, createdByName: user.name };
+    Object.keys(c).forEach(function (k) { row[k] = c[k]; }); row.updatedAt = now_();
+    if (old) update_('Teams', old._row, row); else append_('Teams', row);
+    return { id: row.id, updated: !!old };
+  });
+}
+function deleteTeam(token, id) {
+  need_(session_(token), ['admin', 'entry']);
+  return withLock_(function () {
+    var t = rows_('Teams').filter(function (x) { return x.id === id; })[0];
+    if (!t) throw new Error('الفريق مش موجود.');
+    sheet_('Teams').deleteRow(t._row);
+    return true;
+  });
+}
+/** رفع شيت الفرق: نفس المفوض ← فريقه بيتحدّث (الوحدات والأسماء زي الشيت)، مفوض جديد ← فريق جديد */
+function importTeams(token, list) {
+  var user = session_(token);
+  need_(user, ['admin', 'entry']);
+  if (!Array.isArray(list) || !list.length) throw new Error('الشيت فاضي.');
+  return withLock_(function () {
+    var all = rows_('Teams'), by = {}, added = 0, updated = 0, people = 0;
+    all.forEach(function (x) { by[tn_(x.delegate)] = x; });
+    var sh = sheet_('Teams'), h = header_(sh), news = [];
+    list.slice(0, 2000).forEach(function (t) {
+      var c = cleanTeam_(t); if (!c.delegate || !c.units) return;
+      people += JSON.parse(c.members).length;
+      var old = by[tn_(c.delegate)];
+      if (old) { Object.keys(c).forEach(function (k) { old[k] = c[k]; }); old.updatedAt = now_(); if (old._row) update_('Teams', old._row, old); updated++; return; }
+      var row = { id: Utilities.getUuid().slice(0, 8), createdAt: now_(), createdBy: user.username, createdByName: clean_('شيت · ' + user.name, 80), updatedAt: now_() };
+      Object.keys(c).forEach(function (k) { row[k] = c[k]; });
+      news.push(row); by[tn_(c.delegate)] = row; added++;
+    });
+    if (news.length) sh.getRange(sh.getLastRow() + 1, 1, news.length, h.length).setValues(news.map(function (o) { return h.map(function (k) { return out_(o[k]); }); }));
+    return { added: added, updated: updated, people: people };
+  });
 }
 
 /** لو تحميل الـ Excel من المتصفح ماشتغلش: بيتحفظ في Drive ويرجع لينك */
