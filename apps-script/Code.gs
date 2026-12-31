@@ -779,6 +779,7 @@ function sameName_(a, b) {
   var x = nameToks_(a), y = nameToks_(b);
   if (!x.length || !y.length) return false;
   if (x.length > y.length) { var t = x; x = y; y = t; }
+  if (x.length < 3) return x.join(' ') === y.join(' ');   // اسم ثنائي («محمد احمد») لازم يبقى زي بعض بالظبط، علشان الأسامي المتكررة
   return x[0] === y[0] && x.every(function (w) { return y.indexOf(w) >= 0; });
 }
 function teamUnits_(units) { return String(units || '').split(/[,،;\n]+|\s+و\s+/).map(function (u) { return u.trim(); }).filter(String); }
@@ -786,33 +787,45 @@ function unitHit_(docUnit, u) {
   var du = String(docUnit || ''), code = tn_(du.indexOf('·') >= 0 ? du.split('·').pop() : du), k = tn_(u);
   return !!k && (code === k || (k.length >= 3 && tn_(du).slice(-k.length) === k));
 }
+function unitCodeOf_(u) { u = String(u || ''); return (u.indexOf('·') >= 0 ? u.split('·').pop() : u).trim(); }
+function linkOf_(d, u, day) { return { unit: u, ok: d.to >= day && d.from <= day, to: d.to, from: d.from, sector: String(d.sector), owner: d.party, state: d.to < day ? 'ended' : d.from > day ? 'soon' : 'ok' }; }
+/** وحدات المفوض: المكتوبة في الإقرار (وكل واحدة بحالة تفويضها). لو الإقرار مفيهوش وحدات ← كل الوحدات اللي اسمه عليها في التفويضات.
+ *  extra = وحدات اسمه عليها في التفويضات ومش مكتوبة في الإقرار. */
 function teamLinks_(t, delegs, day) {
-  return teamUnits_(t.units).map(function (u) {
-    var byUnit = delegs.filter(function (d) { return unitHit_(d.unit, u); });
-    var mine = byUnit.filter(function (d) { return d._ppl.some(function (p) { return sameName_(p.name, t.delegate); }) || sameName_(d.party, t.delegate); });
-    var best = mine.sort(function (a, b) { return a.to < b.to ? 1 : -1; })[0];
-    if (best) return { unit: u, ok: best.to >= day && best.from <= day, to: best.to, from: best.from, sector: String(best.sector), owner: best.party, state: best.to < day ? 'ended' : best.from > day ? 'soon' : 'ok' };
-    var other = byUnit[0];
+  var mine = delegs.filter(function (d) { return d._ppl.some(function (p) { return sameName_(p.name, t.delegate); }) || sameName_(d.party, t.delegate); });
+  var best = {};   // أحدث تفويض لكل وحدة
+  mine.forEach(function (d) { var k = tn_(unitCodeOf_(d.unit)); if (!best[k] || best[k].to < d.to) best[k] = d; });
+  var units = teamUnits_(t.units), used = {};
+  if (!units.length) return { auto: true, extra: [], links: Object.keys(best).map(function (k) { return linkOf_(best[k], unitCodeOf_(best[k].unit), day); }) };
+  var links = units.map(function (u) {
+    var hit = Object.keys(best).filter(function (k) { return unitHit_(best[k].unit, u); }).map(function (k) { return best[k]; }).sort(function (a, b) { return a.to < b.to ? 1 : -1; })[0];
+    if (hit) { used[tn_(unitCodeOf_(hit.unit))] = 1; return linkOf_(hit, u, day); }
+    var other = delegs.filter(function (d) { return unitHit_(d.unit, u); })[0];
     return { unit: u, ok: false, sector: other ? String(other.sector) : (unitSectors_(u)[0] || ''), state: other ? 'other' : 'none', owner: other ? other.party : '' };
   });
+  var extra = Object.keys(best).filter(function (k) { return !used[k] && best[k].to >= day; }).map(function (k) { return { unit: unitCodeOf_(best[k].unit), sector: String(best[k].sector), to: best[k].to }; });
+  return { auto: false, extra: extra, links: links };
 }
 function listTeams(token) {
   var user = session_(token), day = today_();
   var delegs = rows_('Docs').filter(function (d) { return d.type === 'delegation' && d.status !== 'cancelled'; });
   delegs.forEach(function (d) { d._ppl = parseJson_(d.people); });
-  var out = rows_('Teams').map(function (t) {
-    var links = teamLinks_(t, delegs, day), ok = links.filter(function (l) { return l.ok; });
+  var mineSec = function (sec) { return !scoped_(user.role) || canSee_(user, { sector: sec }); };
+  var out = [];
+  rows_('Teams').forEach(function (t) {
+    var L = teamLinks_(t, delegs, day), links = L.links;
     var secs = links.map(function (l) { return l.sector; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
-    return { id: t.id, delegate: t.delegate, nid: t.nid, notes: t.notes, members: parseJson_(t.members), units: links, sectors: secs,
-      active: ok.length > 0, validTo: ok.map(function (l) { return l.to; }).sort().pop() || '', updatedAt: t.updatedAt, createdByName: t.createdByName };
-  }).filter(function (t) {
-    if (!scoped_(user.role)) return true;
-    return t.sectors.some(function (sec) { return canSee_(user, { sector: sec }); });
+    if (scoped_(user.role) && !secs.some(mineSec)) return;
+    var shown = links.filter(function (l) { return mineSec(l.sector); });   // المشرف وبوابة القطاع بيشوفوا وحدات قطاعهم بس
+    var ok = links.filter(function (l) { return l.ok; });
+    out.push({ id: t.id, delegate: t.delegate, nid: t.nid, notes: t.notes, members: parseJson_(t.members), units: shown, hidden: links.length - shown.length,
+      sectors: secs, auto: L.auto, extra: L.extra.filter(function (x) { return mineSec(x.sector); }), unitsText: t.units,
+      active: ok.length > 0, activeHere: shown.some(function (l) { return l.ok; }), validTo: ok.map(function (l) { return l.to; }).sort().pop() || '', updatedAt: t.updatedAt, createdByName: t.createdByName });
   });
-  return { today: day, teams: out, canEdit: ['admin', 'entry'].indexOf(user.role) >= 0 };
+  return { today: day, teams: out, canEdit: ['admin', 'entry'].indexOf(user.role) >= 0, scoped: scoped_(user.role) };
 }
 function cleanTeam_(t) {
-  return { delegate: clean_(t.delegate, 120), nid: clean_(t.nid, 20).replace(/\D/g, ''), units: teamUnits_(t.units).join(', ').slice(0, 800), notes: clean_(t.notes, 500),
+  return { delegate: clean_(t.delegate, 120), nid: clean_(t.nid, 20).replace(/\D/g, ''), units: teamUnits_(t.units).join(', ').slice(0, 4000), notes: clean_(t.notes, 500),
     members: JSON.stringify(cleanList_(t.members, ['name', 'nid'], 200).filter(function (m) { return m.name; }).map(function (m) { m.nid = String(m.nid || '').replace(/\D/g, ''); return m; })) };
 }
 function saveTeam(token, t) {
@@ -820,7 +833,6 @@ function saveTeam(token, t) {
   need_(user, ['admin', 'entry']);
   var c = cleanTeam_(t || {});
   if (!c.delegate) throw new Error('اكتب اسم المفوض.');
-  if (!c.units) throw new Error('اكتب الوحدات اللي معاه.');
   return withLock_(function () {
     var all = rows_('Teams'), old = t.id ? all.filter(function (x) { return x.id === t.id; })[0] : all.filter(function (x) { return tn_(x.delegate) === tn_(c.delegate); })[0];
     var row = old || { id: Utilities.getUuid().slice(0, 8), createdAt: now_(), createdBy: user.username, createdByName: user.name };
@@ -848,7 +860,7 @@ function importTeams(token, list) {
     all.forEach(function (x) { by[tn_(x.delegate)] = x; });
     var sh = sheet_('Teams'), h = header_(sh), news = [];
     list.slice(0, 2000).forEach(function (t) {
-      var c = cleanTeam_(t); if (!c.delegate || !c.units) return;
+      var c = cleanTeam_(t); if (!c.delegate) return;
       people += JSON.parse(c.members).length;
       var old = by[tn_(c.delegate)];
       if (old) { Object.keys(c).forEach(function (k) { old[k] = c[k]; }); old.updatedAt = now_(); if (old._row) update_('Teams', old._row, old); updated++; return; }
